@@ -1,0 +1,12 @@
+# Y answers the menu's Yes/No question: quit ends the run.
+0 link=connected
+50 A # start a game
+60
+200 MENU # open the menu
+210
+230 UP # selection wraps to Quit Game
+240
+260 A # Quit Game asks Yes/No
+270
+300 Y # yes: the engine quits
+310

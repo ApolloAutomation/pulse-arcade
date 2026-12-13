@@ -1,0 +1,147 @@
+# Pulse Arcade
+# Copyright (C) 2026 Apollo Automation
+# SPDX-License-Identifier: GPL-3.0-or-later
+#
+# This program is free software: you can redistribute it and/or modify it
+# under the terms of the GNU General Public License as published by the Free
+# Software Foundation, either version 3 of the License, or (at your option)
+# any later version. See the LICENSE file at the top of this project.
+# Arcade game build for the Apollo M-1 (MoonHub75 pinout).
+# Same safety design as arcade-moonhub75.yaml, plus the game.
+# Runs once from the spare slot; restarts boot Pulse.
+# Build with ESPHome 2026.10.2 (ESP-IDF 5.5.6), as Pulse is.
+
+substitutions:
+  name: "gameday"
+  friendly_name: "Apollo Pulse Arcade"
+
+esphome:
+  # Same hostname as Pulse: gameday-<mac6>
+  name: "${name}"
+  friendly_name: "${friendly_name}"
+  name_add_mac_suffix: true
+  # App version "pulse-arcade-<target> <version>", set by arcade
+  comment: "arcade game"
+  build_path: build/arcade-doom-moonhub75
+  # No project: block, so Pulse's update check never matches.
+
+esp32:
+  # Board, flash and PSRAM as controllers/moonhub75.yaml
+  board: esp32-s3-devkitc-1
+  # Same generated table: two 0x7C0000 app slots
+  flash_size: 16MB
+  cpu_frequency: 240MHz
+  framework:
+    type: esp-idf
+    advanced:
+      compiler_optimization: PERF
+      # IWAD stays in flash, read through the cache
+      execute_from_psram: false
+      enable_idf_experimental_features: true
+      # This image never confirms itself
+      enable_ota_rollback: false
+      loop_task_stack_size: 8192
+    sdkconfig_options:
+      CONFIG_ESP32S3_DATA_CACHE_LINE_64B: y
+      # Internal RAM settings as Pulse's gameday-common.yaml
+      CONFIG_ESP_WIFI_IRAM_OPT: n
+      CONFIG_ESP_WIFI_RX_IRAM_OPT: n
+      CONFIG_SPIRAM_USE_MALLOC: y
+      CONFIG_SPIRAM_USE_CAPS_ALLOC: n
+      CONFIG_SPIRAM_MALLOC_ALWAYSINTERNAL: "16384"
+      CONFIG_SPIRAM_MALLOC_RESERVE_INTERNAL: "0"
+      # httpd: 4 clients, listener, control socket
+      CONFIG_LWIP_MAX_SOCKETS: "10"
+
+psram:
+  mode: octal
+  speed: 80MHz
+
+logger:
+  baud_rate: 115200
+  level: INFO
+
+external_components:
+  - source:
+      type: local
+      path: components
+    components: [arcade]
+
+display:
+  # Pins as controllers/moonhub75.yaml; arcade sets the layout
+  - platform: hub75
+    id: matrix
+    r1_pin: 1
+    g1_pin: 5
+    b1_pin: 6
+    r2_pin: 7
+    g2_pin: 13
+    b2_pin: 9
+    a_pin: 16
+    b_pin: 48
+    c_pin: 47
+    d_pin: 21
+    e_pin: 38
+    lat_pin: 8
+    oe_pin: 4
+    clk_pin: 18
+    panel_width: 64
+    panel_height: 64
+    # Chain maximum, as Pulse compiles it
+    layout: HORIZONTAL
+    layout_rows: 1
+    layout_cols: 4
+    scan_wiring: STANDARD_TWO_SCAN
+    clock_phase: false
+    latch_blanking: 1
+    clock_speed: 20MHz
+    bit_depth: 8
+    # Dark until the arcade applies Pulse's brightness
+    brightness: 0
+    double_buffer: false
+    auto_clear_enabled: false
+    update_interval: never
+
+arcade:
+  id: arcade_probe
+  display_id: matrix
+  wifi_timeout: 90s
+  loop_guard: 30s
+  # Returns to Pulse after this long regardless
+  max_runtime: 20min
+  # Pulse's brownout cap; 32 after Pulse saw brownouts
+  max_brightness: 64
+  default_brightness: 48
+  game:
+    engine: doom
+    # true: scripted run instead of the demos
+    autoplay: false
+    zone_mb: 4
+    # AUTO picks per panel layout, see docs/game.md.
+    # Or NATURAL, PUNCHY, VIVID, DEEP, SHARP+DEEP, ORIGINAL
+    picture: AUTO
+    # Or LETTERBOX, FILL, TALL, CROP, or per layout
+    # Per layout: view: {1x1: TALL, 2x2: CROP}
+    view: AUTO
+
+# Board button (GPIO0): release restarts into Pulse.
+binary_sensor:
+  - platform: gpio
+    id: exit_button
+    internal: true
+    pin:
+      number: GPIO0
+      ignore_strapping_warning: true
+      mode:
+        input: true
+        pullup: true
+      inverted: true
+    filters:
+      - delayed_on: 10ms
+      - delayed_off: 10ms
+    # On release: GPIO0 must be high at reset
+    on_release:
+      then:
+        - lambda: 'arcade::restart_to_pulse("button");'
+
+# The arcade component refuses any other top-level block.

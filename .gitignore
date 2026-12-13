@@ -1,0 +1,20 @@
+# Build output
+/.esphome/
+/host/build/
+/host/out/
+/tests/build/
+__pycache__/
+*.pyc
+/.venv/
+# Local secrets
+/secrets.yaml
+# Captures from a real panel
+/pulse-before.json
+/pulse-after.json
+/blackbox*.json
+/frame*.bmp
+*.log
+# Editor and OS files
+.DS_Store
+# Private notes
+/notes/

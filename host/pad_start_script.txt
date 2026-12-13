@@ -1,0 +1,10 @@
+# A press as a title page ends starts a game.
+# Run at --frame-ms 30 and 90; expects E1M1.
+0 link=connected
+170 A # lands as the title page advances
+182
+300 A
+312
+500 MENU
+512
+700 B

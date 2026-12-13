@@ -1,0 +1,4 @@
+# Right trigger on the title starts a game.
+0 link=connected
+100 rt=1023 # pulled on the title
+160 # released

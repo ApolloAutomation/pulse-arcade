@@ -1,0 +1,58 @@
+# Scripted controller for make -C host run-pad.
+# <tic> [buttons] [lx= ly= rx= ry= lt= rt=] [link=] [exit] [# note]
+0 link=scanning # title and demo, waiting for a controller
+100 link=pairing
+140 link=connected # controller connected
+250 A # any button on the title starts a new game
+262
+330 ly=-32767 # left stick up: walk forward
+420 ly=-32767 rx=24000 # walk and turn right with the right stick
+460 # stand still
+480 rx=-32767 # right stick full left: fast turn on the spot
+520 rt=1023 # right trigger: fire
+560 rx=12000 # right stick part way: fine aim right
+600 lx=30000 # left stick full right: sidestep right, running
+650 lx=-16000 # left stick part way left: sidestep left
+680 rx=30000 ry=-32767 # right stick: turns only, never steps
+700 RB # next weapon
+710
+720 LB # previous weapon
+730
+740 Y # Y in the game: next picture preset
+750
+760 X # X in the game: next view
+770
+780 X # and back round the views
+790
+800 X
+810
+820 X
+830
+840 VIEW # View held one second: bar, no quit
+875
+900 MENU # menu
+910
+930 DOWN
+940
+960 B # B closes the menu
+970
+1000 exit # leave E1M1 through its exit
+1100 A # skip the tally
+1110
+1160 A
+1170
+1250 A
+1260
+1400 ly=-32767 rt=1023 # E1M6: walk and fire
+1500
+1800 exit # leave E1M6
+1900 A
+1910
+1960 A
+1970
+2050 A
+2060
+2200 link=lost # link drops
+2320 link=connected # reconnected
+2600 VIEW # View held two seconds: quit
+2700

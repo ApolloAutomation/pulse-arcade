@@ -1,0 +1,25 @@
+# Pulse Arcade
+# Copyright (C) 2026 Apollo Automation
+# SPDX-License-Identifier: GPL-3.0-or-later
+#
+# This program is free software: you can redistribute it and/or modify it
+# under the terms of the GNU General Public License as published by the Free
+# Software Foundation, either version 3 of the License, or (at your option)
+# any later version. See the LICENSE file at the top of this project.
+# Engine statics (about 240 KB) go to PSRAM.
+[scheme:pd_extram_data]
+entries:
+    data -> extern_ram
+
+[scheme:pd_flash_data]
+entries:
+    data -> flash_rodata
+
+[mapping:pulse_doom_pad]
+archive: libpulse_doom_pad.a
+entries:
+    * (extram_bss)
+    # Info tables (40 KB) to PSRAM; pd_info_load fills them.
+    info (pd_extram_data)
+    # Their read-only source copy stays in flash.
+    pd_info (pd_flash_data)

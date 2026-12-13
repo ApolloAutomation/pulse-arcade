@@ -1,0 +1,30 @@
+# X to TALL, then Options > Screen Size right: no crash.
+0 link=connected
+250 A # start a game
+262
+400 X # FILL to TALL
+410
+450 MENU
+460
+470 DOWN
+480
+490 A # Options
+500
+510 DOWN
+520
+530 DOWN
+540
+550 DOWN # Screen Size
+560
+570 RIGHT # bigger, capped at full
+580
+590 RIGHT
+600
+610 B
+620
+630 B
+640
+660 X # TALL to CROP: back to size 10
+670
+700 ly=-32767
+800
