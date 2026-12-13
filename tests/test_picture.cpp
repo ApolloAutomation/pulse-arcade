@@ -290,7 +290,7 @@ int main() {
   const std::pair<int, int> sizes[] = {{64, 64}, {128, 64}, {192, 64}, {256, 64}, {128, 128}};
   for (auto [w, h] : sizes) {
     for (int v = 0; v < VIEW_COUNT; v++) {
-      ViewGeom g;
+      ViewGeom g{};
       CHECK(view_geometry(static_cast<View>(v), w, h, &g));
       CHECK(g.src_x >= 0 && g.src_y >= 0 && g.src_x + g.src_w <= PD_SRC_W * PD_FP &&
             g.src_y + g.src_h <= PD_SRC_H * PD_FP);
@@ -340,7 +340,7 @@ int main() {
     }
   }
   {
-    ViewGeom g;
+    ViewGeom g{};
     view_geometry(View::LETTERBOX, 128, 128, &g);
     CHECK(g.view_y == 16 && g.view_h == 96 && g.view_w == 128);
     view_geometry(View::LETTERBOX, 64, 64, &g);
@@ -393,7 +393,7 @@ int main() {
     }
     // Pages: whole frame at 4:3, inside the panel.
     for (auto [w, h] : sizes) {
-      ViewGeom g;
+      ViewGeom g{};
       CHECK(page_geometry(w, h, &g));
       CHECK(g.src_x == 0 && g.src_y == 0 && g.src_w == PD_SRC_W * PD_FP && g.src_h == PD_SRC_H * PD_FP);
       CHECK(g.view_w == w || g.view_h == h);
