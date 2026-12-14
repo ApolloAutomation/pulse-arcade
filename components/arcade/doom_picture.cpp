@@ -68,14 +68,16 @@ bool picture_setup(const PictureSetup &s) {
   // Unset choices: this panel size's defaults.
   const int preset = s.preset >= 0 && s.preset < PRESET_COUNT ? s.preset : default_preset(s.out_w, s.out_h);
   const View view = s.view >= 0 && s.view < VIEW_COUNT ? static_cast<View>(s.view) : default_view(s.out_w, s.out_h);
-  if (!s_pic->init(s.out_w, s.out_h, s.bcm_t) || !s_pic->set(PRESETS[preset].p, view, preset))
+  const PanelDrive drive{s.dma_width, s.latch_blanking, s.bcm_t, s.brightness};
+  if (!s_pic->init(s.out_w, s.out_h, drive) || !s_pic->set(PRESETS[preset].p, view, preset))
     return false;
   s_want_p = s_active_p = PRESETS[preset].p;
   s_want_v = s_active_v = view;
   s_want_preset = s_active_preset = preset;
   s_active_blocks = s_pic->blocks();
-  ESP_LOGI(TAG, "Picture %s, view %s%s, %dx%d, panel planes shown once: %d", PRESETS[preset].name,
-           view_name(view), s.view < 0 ? " (default)" : "", s.out_w, s.out_h, s.bcm_t + 1);
+  ESP_LOGI(TAG, "Picture %s, view %s%s, %dx%d, %d light levels at brightness %u", PRESETS[preset].name,
+           view_name(view), s.view < 0 ? " (default)" : "", s.out_w, s.out_h, s_pic->levels(),
+           static_cast<unsigned>(s.brightness));
   return true;
 }
 
@@ -112,6 +114,9 @@ bool picture_render(const uint8_t *src, const uint8_t *pal, uint8_t *frame) {
   }
   const int64_t t0 = esp_timer_get_time();
   s_pic->set_page(pd_full_page() != 0);
+  pd_menu_box_t menu;
+  if (s_pic->set_menu(pd_menu_box(&menu) != PD_MENU_NONE ? &menu : nullptr))
+    changed = true;
   s_pic->render(src, pal, frame);
   const uint32_t us = static_cast<uint32_t>(esp_timer_get_time() - t0);
   s_render_us = (s_render_us.load() * 7 + us) / 8;
@@ -171,7 +176,8 @@ int picture_json(char *buf, size_t cap) {
   const int preset = s_active_preset;
   const bool high = s_active_high;
   portEXIT_CRITICAL(&s_mux);
-  return picture_params_json(buf, cap, p, v, preset, high ? 1 : 0, s_pic->bcm_t(), s_render_us.load());
+  return picture_params_json(buf, cap, p, v, preset, high ? 1 : 0, s_pic->drive(), s_pic->levels(),
+                             s_render_us.load());
 }
 
 int picture_route(const char *query, char *out, size_t cap) {
@@ -188,7 +194,8 @@ int picture_route(const char *query, char *out, size_t cap) {
   const int preset = s_want_preset;
   const bool high = s_want_high;
   portEXIT_CRITICAL(&s_mux);
-  return picture_params_json(out, cap, p, v, preset, high ? 1 : 0, s_pic->bcm_t(), s_render_us.load());
+  return picture_params_json(out, cap, p, v, preset, high ? 1 : 0, s_pic->drive(), s_pic->levels(),
+                             s_render_us.load());
 }
 
 bool picture_raw_frame(uint8_t *dst, size_t size, uint32_t wait_ms) {

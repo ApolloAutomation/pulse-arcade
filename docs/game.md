@@ -39,25 +39,33 @@ nothing.
 
 ## Picture
 
-An LED panel is not a monitor. Its driver shows the lowest bit planes of
-each colour for as long as a higher one, so on a 2x2, 3x1 or 4x1 panel each
-colour has only 34 brightness steps, and the darkest step is about 3% of
-full white, where a monitor would show 0.2% to 1%. Shadows, dark walls and
-the game's own gamma lift all come out as grey glow: the picture looks
-washed out and flat. On a 128x64 panel there are 65 steps, on one 64x64
-panel 128, so the effect is milder there. The number of steps depends on
-how many panels the driver chains, so the arcade works it out at start from
-the layout Pulse saved (the same driver timing the panel runs) and builds
-the picture tables for that layout.
+An LED panel is not a monitor. Each colour of each LED is lit in bit
+planes, one per bit of the colour code, each for a time in proportion to
+its weight. To keep the refresh rate up on long chains, the driver shows
+the lowest few planes only once per refresh instead of repeating them.
+Earlier versions also lit those planes for as long as the next one up, so
+they all weighed the same: on a 2x2, 3x1 or 4x1 panel a colour had only 34
+brightness steps and the darkest was about 3% of full white (where a
+monitor shows 0.2% to 1%). Dark greys came out either black or a fairly
+bright grey, with black speckles, and the picture looked washed out.
+
+This version carries its own copy of the panel driver
+(`third_party/esp-hub75/`) that lights each of those planes for half as
+long as the one above it, so every plane has its true weight. The refresh
+rate is the same. On every layout a colour now has 174 steps (all the
+steps the driver's brightness table has), and the darkest is about 0.4% of
+full white (L* about 3.5 instead of 20). The arcade works out the exact
+light of every step at start, from the layout Pulse saved and the
+brightness it runs at, with the same arithmetic the driver uses, and builds
+the picture tables for that.
 
 The picture setting builds its colour tables for the panel: it knows the
-driver's steps for this layout and picks, for every colour, the step that
-looks closest to what a monitor would show, sending the darkest shades to
-black instead of to the first glowing step (on a 2x2 that is roughly the
-darkest 8% of a typical frame). The tone curve works on each colour's
-brightness only, so browns stay brown instead of turning red or olive.
-Tables are rebuilt only when the setting or the game's palette changes, so
-this costs nothing per pixel.
+driver's steps for this layout and brightness and picks, for every colour,
+the step that looks closest to what a monitor would show. Only shades
+darker than about 40% of the first step go to black (the very darkest
+codes). The tone curve works on each colour's brightness only, so browns
+stay brown instead of turning red or olive. Tables are rebuilt only when
+the setting or the game's palette changes, so this costs nothing per pixel.
 
 The settings below are in the order Y steps through them, best first.
 
@@ -118,6 +126,52 @@ at 4:3 (with black bars) rather than cropped or stretched: 128x96 on a 2x2,
 64x48 on a 1x1, 85x64 in the middle of 2x1, 3x1 and 4x1 panels. `FILL` and
 `LETTERBOX` show them as they show the game.
 
+### Menus on each panel layout
+
+While the game's menu is open, the panel leaves the view (and X and Y) as
+they were and shows only the part of the screen the menu is drawn on, as
+large as it fits, with black around it: the menu's items, the skull that
+marks the selection and, when it costs little, the title above them. The
+title is either shown whole or left out, never cut. Source pixels stay
+square (a menu looks a little flatter than on a monitor) and are never
+enlarged more than twice. At full size each game pixel is one panel pixel,
+exactly; smaller sizes use the narrow filter, which keeps letters crisper
+than the plain average. When a list does not fit at a readable size (about
+three quarters of full size), the panel fits its width and shows only
+whole rows around the selection, moving as the selection moves; the rest
+of the panel stays black rather than showing part of a row. The title
+then shows only at the top of the list, and only if it costs at most 15%
+of the rows shown. Opening, closing or scrolling a menu redraws the whole panel.
+The help pages (Read This) and the title, tally and finale pages are shown
+as before.
+
+The size the menu text is shown at, with full size = one panel pixel per
+game pixel (the menu's big letters are 15 game pixels tall). "Whole" means
+every row and the title; "items whole" means every row with the title
+left out; "N rows" means the list scrolls, N whole rows at a time, with the
+title left out:
+
+| Menu | 2x2 (128x128) | 1x1 (64x64) | 2x1 (128x64) | 3x1 (192x64) | 4x1 (256x64) |
+|---|---|---|---|---|---|
+| Main | 94%, items whole | 47%, items whole | 94%, three or four rows | full size, three or four rows | full size, three or four rows |
+| Options | 58%, whole | 28%, whole | 58%, six rows | 86%, four rows | full size, three or four rows |
+| Sound volume | 70%, whole | 34%, whole | 70%, items whole | 88%, items whole | 88%, items whole |
+| Episode | 59%, whole | 30%, whole | 59%, whole | 88%, items whole | 88%, items whole |
+| Skill | 55%, whole | 27%, whole | 55%, items whole | 81%, four rows | full size, three rows |
+| Load and save | 53%, whole | 27%, whole | 53%, items whole | 81%, four rows | full size, three rows |
+| Quit question | 58% | 28% | 58% | 88% | full size |
+
+Easy to read: everything at 80% or more, and the main menu at 94%. Readable
+up close: 53% to 70% (letters 8 to 10 panel rows tall). Not readable: the
+1x1 except, just, the main menu; the help pages on every layout; the
+question boxes' own small text below full size. In the controller build the
+questions also show as a plain line at the top of the panel, on every
+layout, while the controller is connected: **QUIT GAME?**, **END GAME?** or
+**NIGHTMARE?** with **Y=YES B=NO**, or **PRESS A** for a message that only
+needs a key. **CONTROLLER LOST**, the pairing prompts and a picture or view
+name after Y or X take that line's place while they show. The game build
+has no such line.
+
 To choose differently, set `picture` and `view` under `game:` in the YAML:
 `AUTO` (the default) is the table above, one name applies to every layout,
 and a map sets layouts one by one, the rest staying `AUTO`:
@@ -129,11 +183,12 @@ and a map sets layouts one by one, the rest staying `AUTO`:
 
 ### Small and wide panels
 
-- The status bar's numbers, the game's own messages (top left: "picked up
-  a clip" and so on) and its menu are drawn by the game for a 320x200
+- The status bar's numbers and the game's own messages (top left:
+  "picked up a clip" and so on) are drawn by the game for a 320x200
   screen and shrunk to the panel. On a 2x2 they are hard to read; on a 1x1
-  and on 2x1, 3x1 and 4x1 panels (64 rows) the menu and messages cannot be
-  read at all. In `CROP` the messages are mostly outside the picture.
+  and on 2x1, 3x1 and 4x1 panels (64 rows) the messages cannot be read at
+  all. In `CROP` the messages are mostly outside the picture. The menu is
+  enlarged instead; see "Menus on each panel layout" above.
 - Nothing needs the menu. In the controller build any button starts a new
   game from the title or demo, holding View or Share for 2 seconds goes
   back to Pulse, and Y answers the menu's quit question. In the game build,
@@ -161,12 +216,16 @@ this go black), `contrast` (x100, 50 to 200), `sat` (colour, x100, 0 to
 (1: the game draws all 320 columns, slower). `preset` resets the other
 values first; changing any of them after shows `CUSTOM`. The answer and
 `/arcade/state` (`picture`) give the values in use, plus `panel_low_planes`
-(the bit planes the driver shows once) and `render_us` (time per frame for
-the picture). Nothing is saved.
+(the bit planes the driver shows once per refresh, each lit for a shorter
+time), `panel_levels` (the light levels each colour has, black included),
+`panel_brightness` (the brightness the picture tables were built for) and
+`render_us` (time per frame for the picture). Nothing is saved.
 
-Brightness stays Pulse's saved setting, at most 64. A higher setting would
-not add steps in the dark (the driver dims all steps alike) and a frame of
-the game lights far more of the panel than Pulse's screens.
+Brightness stays Pulse's saved setting, at most 64: a frame of the game
+lights far more of the panel than Pulse's screens. The number of steps is
+the same at any brightness; on a 4x1 at brightness 16 the darkest step is
+lit for only about 0.1 microsecond per refresh, which some panels may show
+a little unevenly.
 
 ## The controller build
 
@@ -313,6 +372,7 @@ make -C host check-pad-start  # title presses as a page changes, trigger start (
 make -C host check-pad-yes    # Y answers the menu's quit question (2x2 and 1x1)
 make -C host check-pad-size   # Screen Size slider after a view change
 make -C host run-picture      # every picture and view, per layout
+make -C host run-menu         # each menu in the menu view, per layout
 ```
 
 `run-picture` writes the same in-game frame (and, for the views that need
@@ -334,6 +394,14 @@ neighbouring pixels and the number of distinct steps used. The emitted
 images leave out the LEDs' own colours, the gaps between them, glare and
 how bright the room is: they show how the settings compare, not exactly
 what the glass looks like.
+
+`run-menu` opens the main, options, sound, episode, skill and load menus,
+the help page and the quit question with the scripted controller
+(`host/pad_menu_script.txt`) on every layout and writes what the panel is
+sent to `host/out/menu/<size>/`, with all of them side by side in
+`host/out/menu/sheet-<size>.png`. Its log gives each menu's box and the
+source rectangle and size chosen; every such line must match
+`host/expected/menu-<size>.txt`, or the run fails.
 
 `run-pad` drives the controller build's engine and panel output from
 `host/pad_script.txt` (a tic, the buttons held and the stick and trigger
@@ -362,7 +430,9 @@ version 3 or later (`LICENSE`). Its parts:
   `third_party/README.md`.
 - Freedoom game data: BSD-3-Clause; the full notice is in
   `gamedata/README.md` and `README.md`.
-- ESPHome: GPLv3 (parts MIT). ESP-IDF: Apache-2.0. esp-hub75 0.3.5: MIT.
+- ESPHome: GPLv3 (parts MIT). ESP-IDF: Apache-2.0. esp-hub75 0.3.5: MIT,
+  carried modified in `third_party/esp-hub75/` (changes listed in its
+  `README.md`).
   The full licence texts are in `LICENSES/`.
 - Apollo Automation Pulse files the settings code follows: MIT; notice in
   `README.md`.

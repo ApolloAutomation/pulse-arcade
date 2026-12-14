@@ -22,7 +22,10 @@ namespace arcade {
 
 struct PictureSetup {
   int out_w, out_h;
-  int bcm_t;   // panel's low bit planes shown once, minus one
+  int bcm_t;           // driver's lsbMsbTransitionBit
+  int dma_width;       // driver's DMA row width
+  int latch_blanking;  // driver's latch blanking
+  uint8_t brightness;  // brightness the panel runs at
   int preset;  // index into PRESETS
   int view;    // index into View
 };

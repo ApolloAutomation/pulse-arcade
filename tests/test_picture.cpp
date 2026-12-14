@@ -18,9 +18,13 @@
 
 #include "check.h"
 #include "pad_blit.h"
+#include "color_lut.h"
 #include "pd_picture.h"
 
 using namespace arcade;
+using hub75::oe_min_brightness;
+using hub75::oe_plane_pixels;
+using hub75::oe_remap_brightness;
 
 namespace {
 
@@ -46,35 +50,153 @@ bool monotonic(const uint16_t *v, int n) {
 static bool g_full_height(View v, int w, int h) { return v == View::TALL || (v == View::CROP && w == h); }
 
 int main() {
+  // 4x1 chain at Pulse's power cap.
+  const PanelDrive D4 = panel_drive(256, 32, 20000000, 60, 1, 64);
   // Bit planes shown once, as the driver picks them.
   CHECK_EQ(bcm_transition(256, 32, 20000000, 60), 2);
   CHECK_EQ(bcm_transition(128, 32, 20000000, 60), 1);
   CHECK_EQ(bcm_transition(64, 32, 20000000, 60), 0);
-  CHECK_EQ(bcm_weight(255, 2), 34);
-  CHECK_EQ(bcm_weight(255, 0), 128);
-  CHECK_EQ(bcm_weight(7, 2), 3);
-  CHECK_EQ(bcm_weight(8, 2), 1);
+  CHECK_EQ(oe_min_brightness(256, 1), 5);
+  CHECK_EQ(oe_min_brightness(64, 1), 17);
+  CHECK_EQ(oe_remap_brightness(0, 5), 0);
+  CHECK_EQ(oe_remap_brightness(1, 5), 5);
+  CHECK_EQ(oe_remap_brightness(128, 5), 128);
+  CHECK_EQ(oe_remap_brightness(255, 5), 255);
+  CHECK_EQ(oe_remap_brightness(64, 5), 66);
 
-  // Emission: monotonic, black and white endpoints.
-  for (int t = 0; t <= 2; t++) {
-    double e[256];
-    panel_emission(t, e);
-    CHECK_EQ(e[0], 0.0);
-    CHECK(std::fabs(e[255] - 1.0) < 1e-9);
-    bool mono = true;
-    for (int i = 1; i < 256; i++)
-      mono &= e[i] >= e[i - 1];
-    CHECK(mono);
+  // Light per plane: binary at every timing and brightness.
+  {
+    int bad_mono = 0, bad_dom = 0, bad_ends = 0, bad_margin = 0;
+    for (int t = 0; t < PANEL_BITS; t++)
+      for (int dw : {64, 128, 192, 256, 512})
+        for (int lb = 0; lb <= 4; lb++)
+          for (int br = 1; br <= 255; br++) {
+            const PanelDrive d{dw, lb, t, static_cast<uint8_t>(br)};
+            uint32_t w[PANEL_BITS];
+            panel_plane_light(d, w);
+            uint32_t below = 0;
+            for (int b = 0; b < PANEL_BITS; b++) {
+              bad_dom += w[b] < below;
+              below += w[b];
+            }
+            // Every raw value and every code.
+            for (int v = 1; v < 256; v++)
+              bad_mono += plane_sum(v, w) < plane_sum(v - 1, w);
+            double e[256];
+            panel_emission(d, e);
+            for (int i = 1; i < 256; i++)
+              bad_mono += e[i] < e[i - 1];
+            bad_ends += e[0] != 0.0 || std::fabs(e[255] - 1.0) > 1e-12;
+            const hub75::OeTiming tm{dw, lb, PANEL_BITS, t};
+            const int eff = oe_remap_brightness(static_cast<uint8_t>(br), oe_min_brightness(dw, lb));
+            for (int k = 0; k < PANEL_BITS; k++)
+              bad_margin += oe_plane_pixels(tm, eff, k) > dw - lb - 1;
+          }
+    CHECK_EQ(bad_mono, 0);
+    CHECK_EQ(bad_dom, 0);
+    CHECK_EQ(bad_ends, 0);
+    CHECK_EQ(bad_margin, 0);
   }
   {
-    // On 2x2 the first step is 1/34: a lift.
+    // 4x1 at 64: halved windows, 174 levels, darkest L* 3.5.
+    const PanelDrive d = panel_drive(256, 32, 20000000, 60, 1, 64);
+    CHECK_EQ(d.t, 2);
+    const hub75::OeTiming tm{256, 1, PANEL_BITS, 2};
+    const int px[PANEL_BITS] = {65, 8, 16, 33, 65, 65, 65, 65};
+    for (int k = 0; k < PANEL_BITS; k++)
+      CHECK_EQ(oe_plane_pixels(tm, 66, k), px[k]);
+    uint32_t w[PANEL_BITS];
+    panel_plane_light(d, w);
+    const uint32_t want[PANEL_BITS] = {8, 16, 33, 65, 130, 260, 520, 1040};
+    for (int b = 0; b < PANEL_BITS; b++)
+      CHECK_EQ(w[b], want[b]);
+    uint16_t lut[256];
+    panel_codes(lut);
+    int distinct = 1;
+    for (int i = 1; i < 256; i++)
+      distinct += lut[i] != lut[i - 1];
+    CHECK_EQ(panel_level_count(d), distinct);
+    CHECK_EQ(distinct, 174);
     double e[256];
-    panel_emission(2, e);
+    panel_emission(d, e);
     int first = 0;
     while (e[first] == 0)
       first++;
-    CHECK(std::fabs(e[first] - 1.0 / 34) < 1e-9);
-    CHECK(e[16] > 4 * srgb_decode(16 / 255.0));
+    CHECK(std::fabs(e[first] - 8.0 / 2072) < 1e-12);
+    CHECK(lstar(e[first]) > 3.4 && lstar(e[first]) < 3.6);
+    // Driver's own table, from its header.
+    bool same = true;
+    for (int i = 0; i < 256; i++)
+      same &= lut[i] == hub75::LUT[i];
+    CHECK(same);
+  }
+  {
+    // Every plane shown once: top plane keeps full window.
+    const hub75::OeTiming tm{256, 1, PANEL_BITS, PANEL_BITS - 1};
+    uint32_t w[PANEL_BITS];
+    for (int b = 0; b < PANEL_BITS; b++)
+      w[b] = hub75::oe_plane_light(tm, 66, b);
+    const uint32_t want[PANEL_BITS] = {1, 1, 2, 4, 8, 16, 33, 65};
+    for (int b = 0; b < PANEL_BITS; b++)
+      CHECK_EQ(w[b], want[b]);
+    CHECK_EQ(oe_plane_pixels(tm, 66, 0), hub75::oe_base_pixels(256, 1, 66));
+  }
+  {
+    // Driver replayed as a state machine; light per plane.
+    int mismatches = 0, cases = 0;
+    for (int t = 0; t < PANEL_BITS; t++)
+      for (int lb = 0; lb <= 4; lb++)
+        for (int dw : {64, 128, 256})
+          for (int br : {1, 16, 48, 64, 200, 255}) {
+            const hub75::OeTiming tm{dw, lb, PANEL_BITS, t};
+            const int eff = oe_remap_brightness(static_cast<uint8_t>(br), oe_min_brightness(dw, lb));
+            // OE low pixels per buffer, as the driver writes them.
+            int lit[PANEL_BITS];
+            for (int k = 0; k < PANEL_BITS; k++) {
+              std::vector<bool> on(dw, false);
+              const int n = oe_plane_pixels(tm, eff, k);
+              for (int x = (dw - n) / 2; x < (dw + n) / 2; x++)
+                on[x] = true;
+              on[dw - 1] = false;
+              for (int i = 1; i <= lb; i++)
+                on[dw - 1 - i] = false;
+              for (int i = 0; i < lb; i++)
+                on[i] = false;
+              lit[k] = static_cast<int>(std::count(on.begin(), on.end(), true));
+            }
+            // Descriptor chain: rows, buffers, repeats; LAT ends each.
+            constexpr int ROWS = 3;
+            uint64_t light[PANEL_BITS] = {};
+            int latched = -1;
+            for (int frame = 0; frame < 2; frame++)
+              for (int row = 0; row < ROWS; row++)
+                for (int bit = 0; bit < PANEL_BITS; bit++) {
+                  const int reps = bit <= t ? 1 : 1 << (bit - t - 1);
+                  for (int r = 0; r < reps; r++) {
+                    if (frame == 1 && latched >= 0)
+                      light[latched] += static_cast<uint64_t>(lit[bit]);
+                    latched = bit;
+                  }
+                }
+            for (int b = 0; b < PANEL_BITS; b++)
+              mismatches += light[b] != static_cast<uint64_t>(ROWS) * hub75::oe_plane_light(tm, eff, b);
+            cases++;
+          }
+    CHECK_EQ(mismatches, 0);
+    CHECK_EQ(cases, PANEL_BITS * 5 * 3 * 6);
+    // The driver fills OE from the same function.
+    std::string src;
+    if (FILE *f = std::fopen(HUB75_GDMA_SOURCE, "rb")) {
+      char chunk[4096];
+      size_t got;
+      while ((got = std::fread(chunk, 1, sizeof(chunk), f)) > 0)
+        src.append(chunk, got);
+      std::fclose(f);
+    }
+    CHECK(!src.empty());
+    CHECK(src.find("oe_plane_pixels(timing, effective_brightness, bit)") != std::string::npos);
+    CHECK(src.find("adjust_lut_for_bcm(") == std::string::npos);
+    CHECK(src.find("display_pixels = (max_pixels * effective_brightness) >> 8") == std::string::npos);
   }
 
   // Tone curves: monotonic, endpoints, black point.
@@ -140,9 +262,9 @@ int main() {
     PictureParams p;
     p.led = true;
     uint8_t lut[4][256];
-    build_led(p, 2, lut);
+    build_led(p, D4, lut);
     double e[256];
-    panel_emission(2, e);
+    panel_emission(D4, e);
     bool mono = true, steps = true;
     for (int i = 1; i < 256; i++)
       mono &= lut[0][i] >= lut[0][i - 1];
@@ -152,18 +274,20 @@ int main() {
     CHECK(steps);
     CHECK_EQ(lut[0][0], 0);
     CHECK_EQ(lut[0][255], 255);
-    CHECK_EQ(lut[0][20], 0);
-    CHECK(lut[0][40] > 0);
+    CHECK_EQ(lut[0][1], 0);
+    // Shadow detail: dark codes keep their own steps.
+    CHECK(lut[0][20] > 0);
+    CHECK(lut[0][12] < lut[0][20] && lut[0][20] < lut[0][28]);
     // Off: identity mapping.
     PictureParams off;
-    build_led(off, 2, lut);
+    build_led(off, D4, lut);
     bool id = true;
     for (int i = 0; i < 256; i++)
       id &= lut[0][i] == i && lut[3][i] == i;
     CHECK(id);
     // Dither: four phases average near the target.
     p.dither = true;
-    build_led(p, 2, lut);
+    build_led(p, D4, lut);
     double worst = 0;
     int mixed = 0;
     for (int i = 60; i < 256; i++) {
@@ -175,16 +299,16 @@ int main() {
       worst = err > worst ? err : worst;
     }
     CHECK(mixed > 50);
-    CHECK(worst < 1.0 / 34 / 2);
+    CHECK(worst < 0.004);
     // Never between black and the first step.
     for (int ph = 0; ph < 4; ph++)
-      CHECK_EQ(lut[ph][20], 0);
+      CHECK_EQ(lut[ph][1], 0);
   }
 
   // Black cut: below the first step's share, black.
   {
     static PanelModel m;
-    build_panel_model(2, &m);
+    build_panel_model(D4, &m);
     double first = 0;
     for (int i = 0; i < 256 && first == 0; i++)
       first = m.lv_y[i] > 0 ? m.lv_y[i] : 0;
@@ -386,7 +510,7 @@ int main() {
     // A fresh Picture starts on the layout's default.
     static Picture pic;
     for (auto [w, h] : sizes) {
-      CHECK(pic.init(w, h, bcm_transition(w * h / 64, 32, 20000000, 60)));
+      CHECK(pic.init(w, h, panel_drive(w * h / 64, 32, 20000000, 60, 1, 64)));
       CHECK(pic.view() == default_view(w, h));
       CHECK_EQ(pic.preset(), default_preset(w, h));
       CHECK_EQ(pic.blocks(), (default_view(w, h) == View::CROP && w == h) ? 11 : 10);
@@ -399,7 +523,7 @@ int main() {
       CHECK(g.view_w == w || g.view_h == h);
       CHECK(std::abs(g.view_w * 3 - g.view_h * 4) <= 3);
       CHECK(std::abs(2 * g.view_x + g.view_w - w) <= 1 && std::abs(2 * g.view_y + g.view_h - h) <= 1);
-      CHECK(pic.init(w, h, 2));
+      CHECK(pic.init(w, h, D4));
       for (int v = 0; v < VIEW_COUNT; v++) {
         CHECK(pic.set(PRESETS[0].p, static_cast<View>(v), 0));
         const pd_scaler_t view_g = pic.geometry();
@@ -498,11 +622,17 @@ int main() {
     CHECK_EQ(p.sharp, 55);
     CHECK(v == View::FILL);
     char buf[512];
-    const int n = picture_params_json(buf, sizeof(buf), p, v, preset, 0, 2, 1234);
+    const int n = picture_params_json(buf, sizeof(buf), p, v, preset, 0, D4, panel_level_count(D4), 1234);
     CHECK(n > 0 && n < static_cast<int>(sizeof(buf)));
     CHECK(strstr(buf, "\"preset\":\"CUSTOM\"") != nullptr);
     CHECK(strstr(buf, "\"view\":\"FILL\"") != nullptr);
     CHECK(strstr(buf, "\"panel_low_planes\":3") != nullptr);
+    CHECK(strstr(buf, "\"panel_levels\":174") != nullptr);
+    CHECK(strstr(buf, "\"panel_brightness\":64") != nullptr);
+    // Fits the device's 400-byte answer.
+    PictureParams wide = p;
+    wide.gamma = wide.contrast = 300;
+    CHECK(picture_params_json(buf, sizeof(buf), wide, View::LETTERBOX, -1, 1, D4, 174, 4000000000u) < 400);
   }
 
   // Whole path: ORIGINAL matches the untouched scaler.
@@ -511,7 +641,7 @@ int main() {
     static Picture pic;
     static FastScaler fs;
     for (auto [w, h] : sizes) {
-      CHECK(pic.init(w, h, bcm_transition(w * h / 64, 32, 20000000, 60)));
+      CHECK(pic.init(w, h, panel_drive(w * h / 64, 32, 20000000, 60, 1, 64)));
       CHECK(pic.set(PRESETS[ORIGINAL_PRESET].p, View::LETTERBOX, ORIGINAL_PRESET));
       CHECK(fs.init(w, h));
       std::vector<uint8_t> a(w * h * 3, 0x77), b(w * h * 3, 0x77), raw(w * h * 3, 0x77);
@@ -545,7 +675,7 @@ int main() {
       pic.set_page(false);
     }
     // Flat colour: the tone stage, exactly.
-    CHECK(pic.init(128, 128, 2));
+    CHECK(pic.init(128, 128, D4));
     PictureParams p = PRESETS[1].p;
     p.sharp = 0;
     CHECK(pic.set(p, View::FILL, -1));

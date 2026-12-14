@@ -66,7 +66,8 @@ arcade::FastScaler g_fast;
 pd_scaler_t g_ref;
 // The panel's picture path, as on the device.
 arcade::Picture g_pic;
-int g_bcm_t = 0;
+arcade::PanelDrive g_drive{};
+int g_brightness = 48;
 const char *g_banner = nullptr;
 uint32_t g_banner_ms = 0;
 double g_t_pic = 0;
@@ -89,6 +90,11 @@ int g_out_w = 128, g_out_h = 128;
 // Simulated time each frame takes on the panel.
 uint32_t g_frame_ms = 0;
 uint32_t g_tic = 0;
+// Dumped panel frames, for --sheet.
+std::string g_sheet;
+std::vector<std::vector<uint8_t>> g_sheet_frames;
+std::vector<std::string> g_sheet_labels;
+std::string g_note;
 
 uint32_t host_ms() { return g_ms; }
 void host_sleep(uint32_t ms) { g_ms += ms ? ms : 1; }
@@ -127,6 +133,20 @@ void host_frame(const uint8_t *px, const uint8_t *pal) {
   g_fast.scale(px, g_ref_frame.data());
   double t1b = now_s();
   g_pic.set_page(pd_full_page() != 0);
+  pd_menu_box_t menu;
+  if (g_pic.set_menu(pd_menu_box(&menu) != PD_MENU_NONE ? &menu : nullptr)) {
+    g_writer.repaint();
+    if (g_log) {
+      const pd_scaler_t &m = g_pic.geometry();
+      std::fprintf(g_log,
+                   "tic %u menu view %s: kind %d ask %d all %d,%d-%d,%d items %d,%d-%d,%d focus %d-%d rows %d on %d; source %.1f,%.1f "
+                   "%.1fx%.1f at %.2fx, view %d,%d %dx%d\n",
+                   g_tic, g_pic.menu() ? "on" : "off", menu.kind, menu.ask, menu.all.x0, menu.all.y0, menu.all.x1,
+                   menu.all.y1, menu.items.x0, menu.items.y0, menu.items.x1, menu.items.y1, menu.focus_y0,
+                   menu.focus_y1, menu.rows, menu.on, m.src_x / 1024.0, m.src_y / 1024.0, m.src_w / 1024.0, m.src_h / 1024.0,
+                   g_pic.menu_scale_x64() / 64.0, m.view_x, m.view_y, m.view_w, m.view_h);
+    }
+  }
   g_pic.render(px, pal, g_frame.data());
   const pd_scaler_t &s = g_pic.geometry();
   // Borders as the device clears them.
@@ -141,8 +161,9 @@ void host_frame(const uint8_t *px, const uint8_t *pal) {
   }
   const int hold = g_hold.held ? pd_pad_hold_update(&g_hold, 1, g_ms, PD_PAD_QUIT_HOLD_MS) : 0;
   const char *banner = g_banner != nullptr && g_ms - g_banner_ms < arcade::PAD_BANNER_MS ? g_banner : nullptr;
+  const int ask = menu.kind == PD_MENU_MESSAGE ? menu.ask : PD_ASK_NONE;
   arcade::draw_prompt(g_frame.data(), g_out_w, g_out_h,
-                      arcade::choose_prompt(g_link, g_ever, g_ms - g_connected_ms, hold, banner));
+                      arcade::game_prompt(ask, g_link, g_ever, g_ms - g_connected_ms, hold, banner));
   double t2 = now_s();
   uint64_t n = 0;
   auto emit = [&](int x, int y, int len) {
@@ -202,6 +223,14 @@ void host_frame(const uint8_t *px, const uint8_t *pal) {
     std::snprintf(name, sizeof(name), "%s/%s-%02zu-tic%05u-%s-E%dM%d-%dx%d.png", g_out.c_str(), g_prefix.c_str(),
                   g_dump, g_tic, state_name(p.gamestate, p.demo), p.episode, p.map, g_out_w, g_out_h);
     host::write_png(name, g_panel.data(), g_out_w, g_out_h);
+    if (!g_sheet.empty()) {
+      g_sheet_frames.push_back(g_panel);
+      // Sheet font: capitals only.
+      std::string label = g_note;
+      for (char &c : label)
+        c = c >= 'a' && c <= 'z' ? static_cast<char>(c - 32) : c;
+      g_sheet_labels.push_back(label);
+    }
     std::vector<uint8_t> full(PD_SRC_W * PD_SRC_H * 3);
     for (int i = 0; i < PD_SRC_W * PD_SRC_H; i++)
       std::memcpy(&full[i * 3], pal + px[i] * 3, 3);
@@ -231,7 +260,7 @@ std::string slug(const char *name) {
 }
 
 // Panel light as sRGB, relative to its white.
-void emitted(const std::vector<uint8_t> &codes, int t, std::vector<uint8_t> &out) {
+void emitted(const std::vector<uint8_t> &codes, const arcade::PanelDrive &t, std::vector<uint8_t> &out) {
   double e[256];
   arcade::panel_emission(t, e);
   uint8_t enc[256];
@@ -260,7 +289,7 @@ struct Sheet {
   }
 };
 
-double mean_lstar(const std::vector<uint8_t> &codes, int t, const pd_scaler_t &g) {
+double mean_lstar(const std::vector<uint8_t> &codes, const arcade::PanelDrive &t, const pd_scaler_t &g) {
   double e[256], sum = 0;
   arcade::panel_emission(t, e);
   int n = 0;
@@ -274,7 +303,7 @@ double mean_lstar(const std::vector<uint8_t> &codes, int t, const pd_scaler_t &g
 }
 
 // Mean emitted light per channel, 0..1, over the panel.
-double mean_light(const std::vector<uint8_t> &codes, int t) {
+double mean_light(const std::vector<uint8_t> &codes, const arcade::PanelDrive &t) {
   double e[256], sum = 0;
   arcade::panel_emission(t, e);
   for (uint8_t c : codes)
@@ -283,7 +312,7 @@ double mean_light(const std::vector<uint8_t> &codes, int t) {
 }
 
 // Neighbour L* differences: local contrast as emitted.
-double edge_lstar(const std::vector<uint8_t> &codes, int t, const pd_scaler_t &g) {
+double edge_lstar(const std::vector<uint8_t> &codes, const arcade::PanelDrive &t, const pd_scaler_t &g) {
   double e[256], sum = 0;
   arcade::panel_emission(t, e);
   auto L = [&](int x, int y) {
@@ -299,13 +328,47 @@ double edge_lstar(const std::vector<uint8_t> &codes, int t, const pd_scaler_t &g
   return n ? sum / n : 0;
 }
 
-int distinct_levels(const std::vector<uint8_t> &codes, int t) {
+int distinct_levels(const std::vector<uint8_t> &codes, const arcade::PanelDrive &t) {
   double e[256];
   arcade::panel_emission(t, e);
   std::map<double, int> seen;
   for (uint8_t c : codes)
     seen[e[c]]++;
   return static_cast<int>(seen.size());
+}
+
+// Darkest non-black level the panel has.
+double first_step_lstar(const arcade::PanelDrive &t) {
+  double e[256];
+  arcade::panel_emission(t, e);
+  for (double v : e)
+    if (v > 0)
+      return arcade::lstar(v);
+  return 0;
+}
+
+// Share of view pixels fully black, as emitted.
+double black_share(const std::vector<uint8_t> &codes, const arcade::PanelDrive &t, const pd_scaler_t &g) {
+  double e[256];
+  arcade::panel_emission(t, e);
+  int n = 0, black = 0;
+  for (int y = g.view_y; y < g.view_y + g.view_h; y++)
+    for (int x = g.view_x; x < g.view_x + g.view_w; x++) {
+      const uint8_t *p = &codes[(static_cast<size_t>(y) * g_out_w + x) * 3];
+      black += e[p[0]] == 0 && e[p[1]] == 0 && e[p[2]] == 0;
+      n++;
+    }
+  return n ? static_cast<double>(black) / n : 0;
+}
+
+// L* of the darkest glowing channel level in use.
+double darkest_lstar(const std::vector<uint8_t> &codes, const arcade::PanelDrive &t) {
+  double e[256], lo = 2;
+  arcade::panel_emission(t, e);
+  for (uint8_t c : codes)
+    if (e[c] > 0 && e[c] < lo)
+      lo = e[c];
+  return lo > 1 ? 0 : arcade::lstar(lo);
 }
 
 // Every preset and view of one engine frame, plus sheets.
@@ -317,14 +380,16 @@ void write_picture_set() {
     return;
   std::fprintf(log,
                "frame: tic %u (screen size 10) and tic %u (size 11, full-height views); panel %dx%d, low bit planes "
-               "shown once: %d\n",
-               g_cap_tic_a, g_cap_tic_b, g_out_w, g_out_h, g_bcm_t + 1);
+               "shown once: %d, brightness %u, light levels %d\n",
+               g_cap_tic_a, g_cap_tic_b, g_out_w, g_out_h, g_drive.t + 1, static_cast<unsigned>(g_drive.brightness),
+               arcade::panel_level_count(g_drive));
+  std::fprintf(log, "panel's darkest glowing step: L* %.2f\n", first_step_lstar(g_drive));
   Sheet sheet{arcade::VIEW_COUNT, arcade::PRESET_COUNT, g_out_w, g_out_h, 3, 14, {}};
   Sheet sheet_e = sheet;
   sheet.init();
   sheet_e.init();
   static arcade::Picture pic;
-  pic.init(g_out_w, g_out_h, g_bcm_t);
+  pic.init(g_out_w, g_out_h, g_drive);
   std::vector<uint8_t> img(static_cast<size_t>(g_out_w) * g_out_h * 3), emi;
   for (int i = 0; i < arcade::PRESET_COUNT; i++)
     for (int v = 0; v < arcade::VIEW_COUNT; v++) {
@@ -343,7 +408,7 @@ void write_picture_set() {
       const double us = 1e6 * (now_s() - t0) / reps;
       std::fill(img.begin(), img.end(), 0);
       pic.render(src, pal, img.data());
-      emitted(img, g_bcm_t, emi);
+      emitted(img, g_drive, emi);
       const std::string base = dir + "/" + slug(arcade::PRESETS[i].name) + "-" + slug(arcade::view_name(view));
       host::write_png((base + ".png").c_str(), img.data(), g_out_w, g_out_h);
       host::write_png((base + "-emitted.png").c_str(), emi.data(), g_out_w, g_out_h);
@@ -353,10 +418,11 @@ void write_picture_set() {
       sheet_e.put(v, i, emi, label);
       std::fprintf(log,
                    "%-10s %-9s render %6.1f us on the host; emitted: mean light %.3f, mean L* %.1f, "
-                   "neighbour L* step %.2f, distinct levels %d\n",
-                   arcade::PRESETS[i].name, arcade::view_name(view), us, mean_light(img, g_bcm_t),
-                   mean_lstar(img, g_bcm_t, pic.geometry()), edge_lstar(img, g_bcm_t, pic.geometry()),
-                   distinct_levels(img, g_bcm_t));
+                   "neighbour L* step %.2f, distinct levels %d, black %.1f%%, darkest glow L* %.2f\n",
+                   arcade::PRESETS[i].name, arcade::view_name(view), us, mean_light(img, g_drive),
+                   mean_lstar(img, g_drive, pic.geometry()), edge_lstar(img, g_drive, pic.geometry()),
+                   distinct_levels(img, g_drive), 100 * black_share(img, g_drive, pic.geometry()),
+                   darkest_lstar(img, g_drive));
     }
   host::write_png((dir + "/contact.png").c_str(), sheet.px.data(), sheet.w(), sheet.h());
   host::write_png((dir + "/contact-emitted.png").c_str(), sheet_e.px.data(), sheet_e.w(), sheet_e.h());
@@ -370,7 +436,7 @@ void write_picture_set() {
     const bool tall = pic.blocks() == 11;
     std::vector<uint8_t> base(img.size(), 0);
     pic.render(tall ? g_cap_b.data() : g_cap_a.data(), tall ? g_pal_b.data() : g_pal_a.data(), base.data());
-    emitted(base, g_bcm_t, emi);
+    emitted(base, g_drive, emi);
     host::write_png((dir + "/default.png").c_str(), base.data(), g_out_w, g_out_h);
     host::write_png((dir + "/default-emitted.png").c_str(), emi.data(), g_out_w, g_out_h);
     std::fprintf(log, "default for %dx%d: %s %s\n", g_out_w, g_out_h, arcade::PRESETS[dp].name,
@@ -396,7 +462,7 @@ void write_picture_set() {
     for (int k = 0; k < n; k++) {
       std::vector<uint8_t> f = base;
       arcade::draw_prompt(f.data(), g_out_w, g_out_h, cases[k].pr);
-      emitted(f, g_bcm_t, emi);
+      emitted(f, g_drive, emi);
       ps.put(k % cols, k / cols, emi, cases[k].label);
     }
     host::write_png((dir + "/prompts-emitted.png").c_str(), ps.px.data(), ps.w(), ps.h());
@@ -409,8 +475,8 @@ void write_picture_set() {
     std::fill(img.begin(), img.end(), 0);
     pic.render(g_cap_a.data(), g_pal_a.data(), img.data());
     std::fprintf(log, "PUNCHY letterbox averaged in %s: mean light %.3f, neighbour L* step %.2f\n",
-                 lin ? "linear light" : "gamma space", mean_light(img, g_bcm_t),
-                 edge_lstar(img, g_bcm_t, pic.geometry()));
+                 lin ? "linear light" : "gamma space", mean_light(img, g_drive),
+                 edge_lstar(img, g_drive, pic.geometry()));
   }
   // The earlier reference and fast scalers, same frame.
   {
@@ -520,11 +586,26 @@ bool load_script(const char *path) {
   return true;
 }
 
+// The dumped frames side by side, enlarged.
+bool write_sheet() {
+  const int n = static_cast<int>(g_sheet_frames.size());
+  if (n == 0)
+    return false;
+  const int cols = n < 4 ? n : 4;
+  const int scale = g_out_w > 128 ? 2 : (g_out_w > 64 ? 3 : 4);
+  Sheet sheet{cols, (n + cols - 1) / cols, g_out_w, g_out_h, scale, 14, {}};
+  sheet.init();
+  for (int i = 0; i < n; i++)
+    sheet.put(i % cols, i / cols, g_sheet_frames[i], g_sheet_labels[i].c_str());
+  host::write_png(g_sheet.c_str(), sheet.px.data(), sheet.w(), sheet.h());
+  return true;
+}
+
 int usage() {
   std::fprintf(stderr,
                "usage: doom_pad_host --wad FILE --script FILE [--out DIR] [--prefix NAME] [--tics N]\n"
                "                     [--dump TIC]... [--size WxH] [--frame-ms N] [--picture NAME] [--view NAME]\n"
-               "                     [--picture-at TIC --picture-out DIR]\n");
+               "                     [--picture-at TIC --picture-out DIR] [--brightness 1-255] [--sheet FILE]\n");
   return 64;
 }
 
@@ -560,6 +641,10 @@ int main(int argc, char **argv) {
       g_pic_at = std::strtoul(argv[++i], nullptr, 10);
     else if (a == "--picture-out" && more)
       g_pic_out = argv[++i];
+    else if (a == "--sheet" && more)
+      g_sheet = argv[++i];
+    else if (a == "--brightness" && more)
+      g_brightness = std::atoi(argv[++i]);
     else if (a == "--frame-ms" && more)
       g_frame_ms = std::strtoul(argv[++i], nullptr, 10);
     else if (a == "--size" && more) {
@@ -570,15 +655,15 @@ int main(int argc, char **argv) {
   }
   if (!wad || !script || !load_script(script))
     return usage();
-  if (g_pic_at != 0 && g_pic_out.empty())
+  if ((g_pic_at != 0 && g_pic_out.empty()) || g_brightness < 1 || g_brightness > 255)
     return usage();
-  g_bcm_t = arcade::bcm_transition(g_out_w * g_out_h / 64, 32, 20000000, 60);
+  g_drive = arcade::panel_drive(g_out_w * g_out_h / 64, 32, 20000000, 60, 1, static_cast<uint8_t>(g_brightness));
   if (g_start_preset < 0)
     g_start_preset = arcade::default_preset(g_out_w, g_out_h);
   if (g_start_view < 0)
     g_start_view = static_cast<int>(arcade::default_view(g_out_w, g_out_h));
   if (!g_fast.init(g_out_w, g_out_h) || !pd_scaler_init(&g_ref, g_out_w, g_out_h) ||
-      !g_pic.init(g_out_w, g_out_h, g_bcm_t) ||
+      !g_pic.init(g_out_w, g_out_h, g_drive) ||
       !g_pic.set(arcade::PRESETS[g_start_preset].p, static_cast<arcade::View>(g_start_view), g_start_preset))
     return usage();
   g_frame.assign(static_cast<size_t>(g_out_w) * g_out_h * 3, 0);
@@ -636,8 +721,10 @@ int main(int argc, char **argv) {
       }
       if (s.exit_level)
         host_exit_level();
-      if (!s.note.empty())
+      if (!s.note.empty()) {
         std::fprintf(g_log, "tic %u script: %s\n", g_tic, s.note.c_str());
+        g_note = s.note;
+      }
     }
     const bool quit_down = g_link == PadLink::CONNECTED && (g_state.buttons & arcade::XBOX_QUIT_BUTTONS) != 0;
     pd_pad_hold_update(&g_hold, quit_down, g_ms, PD_PAD_QUIT_HOLD_MS);
@@ -689,6 +776,8 @@ int main(int argc, char **argv) {
                1e6 * g_t_fast / g_frames, 1e6 * g_t_pic / g_frames, 1e6 * g_t_diff / g_frames,
                100.0 * g_px_written / (static_cast<double>(g_frames) * g_out_w * g_out_h));
   std::fclose(g_log);
+  if (!g_sheet.empty() && !write_sheet())
+    return 73;
   std::printf("done: %llu frames, log %s\n", (unsigned long long) g_frames, log_path.c_str());
   return 0;
 }

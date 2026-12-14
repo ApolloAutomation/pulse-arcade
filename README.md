@@ -37,6 +37,9 @@ describes; the same page covers getting back to Pulse.
 - Only Xbox Wireless Controllers over Bluetooth LE. The panel never
   remembers a controller, so it pairs again at every launch.
 - Wi-Fi must join within 90 seconds, or the panel goes back to Pulse.
+- The darkest shades are lit for very short times (down to about 0.1
+  microsecond per refresh on a 4x1 at brightness 16, 0.4 at 64), so on some
+  panels the darkest steps may look uneven or slightly coloured.
 - A run lasts at most 20 minutes (probe and game builds) or 3 hours
   (controller build, which also returns after 10 minutes without input).
   `docs/controls.md`, "Getting back to Pulse", lists every way back.
@@ -110,6 +113,7 @@ See `docs/flash-and-return.md` for loading it onto a panel and getting back.
 | `idf_components/pulse_doom/` | ESP-IDF component: engine core + backend, the embedded WAD, PSRAM placement of the engine's statics and heap |
 | `idf_components/pulse_doom_pad/` | the same for the controller build, plus `engine/pd_pad.c` and the info tables in PSRAM |
 | `third_party/doomgeneric/` | the engine core, vendored unmodified; see `third_party/README.md` |
+| `third_party/esp-hub75/` | the HUB75 panel driver (esp-hub75 0.3.5, MIT), modified so the dark bit planes are binary-weighted; see `third_party/README.md` |
 | `gamedata/` | the trimmed Freedoom WAD, its build script and Freedoom's licence |
 | `host/` | host build of the engine and backend, writes frames as PNG (`make -C host run`; `make -C host run-pad` for the controller build) |
 | `scripts/build.sh` | compile a target, verify, run host tests |
@@ -140,16 +144,11 @@ scripts/build.sh game
 scripts/build.sh pad
 ```
 
-`build.sh` ends with the host tests, which need two things:
-
-- `PULSE_DIR`: a clone of github.com/ApolloAutomation/gameday-scoreboard-main.
-  The tests read three of its headers (`guard.h`, `layouts.h`,
-  `network_list.h`).
-- `HUB75_DIR`: the esp-hub75 display driver (0.3.5). ESPHome downloads it
-  into `.esphome/build/` during a compile, so compile the probe once before
-  running the tests on their own. Without a compile, clone
-  github.com/esphome-libs/esp-hub75 at commit `a3347e92` (0.3.5) and pass
-  `HUB75_DIR=<clone>/components/hub75`.
+`build.sh` ends with the host tests, which need `PULSE_DIR`: a clone of
+github.com/ApolloAutomation/gameday-scoreboard-main. The tests read three of
+its headers (`guard.h`, `layouts.h`, `network_list.h`). They also read the
+patched HUB75 driver in `third_party/esp-hub75/`, which every build uses in
+place of the copy ESPHome would download (see `third_party/README.md`).
 
 Or step by step:
 
@@ -177,10 +176,10 @@ Never flash a bootloader or partition table from this project.
 ### Version and image marker
 
 The arcade's version is `ARCADE_VERSION` in `components/arcade/__init__.py`
-(0.2.0), the one place it is set. The component writes it into each
+(0.2.1), the one place it is set. The component writes it into each
 image's app description (`CONFIG_APP_PROJECT_VER`) as
-`pulse-arcade-<target> <version>`: `pulse-arcade-probe 0.2.0`,
-`pulse-arcade-game 0.2.0` or `pulse-arcade-pad 0.2.0`. A Pulse build that
+`pulse-arcade-<target> <version>`: `pulse-arcade-probe 0.2.1`,
+`pulse-arcade-game 0.2.1` or `pulse-arcade-pad 0.2.1`. A Pulse build that
 offers an arcade launch only boots a spare-slot image whose version starts
 with `pulse-arcade`. `/arcade/state` reports the same as `fw` and `version`,
 plus `app_version` read back from the running image, and
@@ -258,7 +257,8 @@ the Espressif ESP-IDF precompiled libraries.
 Every prebuilt image is published as a release of this repository,
 github.com/ApolloAutomation/pulse-arcade. The source for an image is the tag
 of the same version: this tree, including `third_party/` and `gamedata/`. It
-builds with ESPHome 2026.10.2 (ESP-IDF 5.5.6, esp-hub75 0.3.5) as described
+builds with ESPHome 2026.10.2 (ESP-IDF 5.5.6, the modified esp-hub75 0.3.5 in
+`third_party/esp-hub75/`) as described
 under Build, and each release also carries the generated sdkconfig and the
 image SHA-256. The source stays available for at least three years after the
 last release of that version.
@@ -282,12 +282,19 @@ image comes with that folder, or a link to it.
   5.5.6 under `components/bt/host/nimble`) and Espressif's Bluetooth LE
   controller library: Apache-2.0. Controller build only. Its NOTICE is
   `LICENSES/NOTICE-NimBLE.txt`.
-- **esp-hub75** driver 0.3.5 (esphome/esp-hub75 on the ESP Component
-  Registry): MIT, Copyright (c) 2025 Stuart Parmenter. Fetched by ESPHome's
-  `hub75` display platform. `engine/pd_picture.h` models what the driver
-  emits (its CIE 1931 table, its monotonic fix for bit planes shown once and
-  its choice of how many) after the driver's own code, under the same MIT
-  licence. Text: `LICENSES/MIT-esp-hub75.txt`.
+- **esp-hub75** driver 0.3.5 (github.com/esphome-libs/esp-hub75, commit
+  `a3347e92`; esphome/esp-hub75 on the ESP Component Registry): MIT,
+  Copyright (c) 2025 Stuart Parmenter. **Modified**: a copy is carried in
+  `third_party/esp-hub75/` with its `LICENSE`, and every build uses it in
+  place of the registry copy ESPHome's `hub75` display platform would
+  fetch. Apollo Automation's changes (2026, same MIT licence) give the bit
+  planes the driver shows once shorter output-enable windows, halved per
+  plane, so every plane is binary-weighted; evaluate its brightness curve
+  in exact integers; and add `include/hub75_oe_weights.h`, which the driver
+  and `engine/pd_picture.h` both use. The full list is at the end of
+  `third_party/esp-hub75/README.md`. `engine/pd_picture.h` also follows
+  the driver's CIE 1931 table and its choice of how many planes are shown
+  once, under the same MIT licence. Text: `LICENSES/MIT-esp-hub75.txt`.
 - **Apollo Automation Pulse**: the settings key names, struct layouts, layout
   validity rule, wiring-to-driver mapping and the configuration access pattern
   follow Pulse's `saved_networks` and `panel_layout` components. MIT License,

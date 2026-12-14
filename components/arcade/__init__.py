@@ -12,6 +12,7 @@ from pathlib import Path
 
 import esphome.codegen as cg
 from esphome.core import CORE
+from esphome.coroutine import CoroPriority, coroutine_with_priority
 from esphome.components import esp32, logger
 from esphome.components.hub75.display import HUB75Display
 import esphome.config_validation as cv
@@ -43,7 +44,7 @@ AUTO = "AUTO"
 LAYOUTS = ["1x1", "2x1", "3x1", "4x1", "2x2"]
 
 # The arcade's version, for every target.
-ARCADE_VERSION = "0.2.0"
+ARCADE_VERSION = "0.2.1"
 # Pulse launches only images whose app version starts so.
 IMAGE_MARKER = "pulse-arcade"
 # esp_app_desc_t version field, terminator included.
@@ -56,6 +57,9 @@ GAME_COMPONENT_DIR = Path(__file__).resolve().parent.parent.parent / "idf_compon
 PAD_COMPONENT = "pulse_doom_pad"
 PAD_COMPONENT_DIR = GAME_COMPONENT_DIR.parent / PAD_COMPONENT
 CONF_ARCADE_PAD = "arcade_pad"
+# Patched HUB75 driver, replacing the registry copy.
+HUB75_COMPONENT = "esphome/esp-hub75"
+HUB75_COMPONENT_DIR = GAME_COMPONENT_DIR.parent.parent / "third_party" / "esp-hub75"
 # Without a controller the run is capped at this.
 MAX_RUNTIME_LIMIT_MIN = 60
 # The controller build's backstop may be longer.
@@ -231,7 +235,22 @@ def _game_needs_flash_rodata(config):
     return config
 
 
-FINAL_VALIDATE_SCHEMA = cv.All(_only_allowed, _limits, _runtime_cap, _game_needs_flash_rodata)
+# PANEL_BITS in engine/pd_picture.h.
+PANEL_BITS = 8
+
+
+def _panel_bits(config):
+    """The picture model assumes the driver's 8 bit planes."""
+    for display in fv.full_config.get().get("display", []) or []:
+        if display.get(CONF_ID) != config[CONF_DISPLAY_ID]:
+            continue
+        bits = display.get("bit_depth", PANEL_BITS)
+        if bits != PANEL_BITS:
+            raise cv.Invalid(f"arcade: the hub75 display needs bit_depth: {PANEL_BITS}, not {bits}")
+    return config
+
+
+FINAL_VALIDATE_SCHEMA = cv.All(_only_allowed, _limits, _runtime_cap, _game_needs_flash_rodata, _panel_bits)
 
 
 def FILTER_SOURCE_FILES() -> list[str]:
@@ -239,6 +258,12 @@ def FILTER_SOURCE_FILES() -> list[str]:
     if any(d.name == "USE_ARCADE_PAD" for d in CORE.defines):
         return ["doom_game.cpp"]
     return []
+
+
+@coroutine_with_priority(CoroPriority.FINAL)
+async def _use_patched_hub75():
+    # After hub75's own registry request.
+    esp32.add_idf_component(name=HUB75_COMPONENT, path=str(HUB75_COMPONENT_DIR))
 
 
 async def to_code(config):
@@ -274,6 +299,7 @@ async def to_code(config):
     cg.add_build_flag("-Wl,--undefined=arcade_pulse_rtc_keep")
     for name, value in SAFETY_SDKCONFIG.items():
         esp32.add_idf_sdkconfig_option(name, value)
+    CORE.add_job(_use_patched_hub75)
 
     if game := config.get(CONF_GAME):
         cg.add_define("USE_ARCADE_DOOM")

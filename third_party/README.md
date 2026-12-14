@@ -35,8 +35,18 @@ sound and music are stubs. Three kept files carry no header of their own
 `icon.c`, unused); they come from the same upstream tree and its GPL
 licence.
 
-No engine file is patched. Two engine files are built differently in the
-controller build only (`idf_components/pulse_doom_pad/`, `host/Makefile`):
+No engine file is patched. `m_menu.c` is built with
+`-DV_DrawPatchDirect=pd_menu_patch` in every build
+(`idf_components/pulse_doom/`, `idf_components/pulse_doom_pad/`,
+`host/Makefile`): each picture the menu draws passes through
+`engine/pd_port.c`, which notes where it lands and then draws it with the
+engine's own `V_DrawPatchDirect`. The panel uses those boxes to enlarge the
+menu. `pd_port.c` also reads the menu's own variables (`currentMenu`'s item
+count, `itemOn`, `messageToPrint`, `messageNeedsInput`, `messageRoutine`,
+`inhelpscreens`) without changing them.
+
+Two engine files are built differently in the controller build only
+(`idf_components/pulse_doom_pad/`, `host/Makefile`):
 
 - `i_input.c` is compiled with `-DDG_GetKey=pd_pad_get_key`, so key events
   pass through `engine/pd_pad.c` first (controller keys, then the usual key
@@ -92,3 +102,40 @@ then View 0x04, Menu 0x08, Xbox 0x10, LS 0x20, RS 0x40, then Share). Over
 GATT the report ID is not sent, so the panel sees 15 and 16 bytes. No SDL
 code is copied; no GPL-2.0-only source (Linux hid-microsoft, xpadneo) was
 used.
+
+## esp-hub75 (modified)
+
+- Upstream: https://github.com/esphome-libs/esp-hub75, directory
+  `components/hub75`
+- Revision: 0.3.5, commit `a3347e9284297862b168d8b0c72cceea67a4021d`, as
+  published on the ESP Component Registry as `esphome/esp-hub75` 0.3.5
+  (the version ESPHome 2026.10.2's `hub75` platform asks for). The copy was
+  taken from that registry package; its `CHECKSUMS.json` and
+  `.component_hash` are left out because the files no longer match them.
+- Licence: MIT, Copyright (c) 2025 Stuart Parmenter. `esp-hub75/LICENSE` is
+  the upstream text, kept as it was. Apollo Automation's changes are under
+  the same MIT licence; the driver is used in this GPL-3.0-or-later whole
+  under its MIT terms.
+- Modified: yes. The list of changes is at the end of
+  `esp-hub75/README.md` ("Pulse Arcade changes"). In short: on the
+  ESP32-S3 the bit planes the driver shows once get output-enable windows
+  halved per plane (rounded half up), so the planes are binary-weighted up
+  to rounding, light is non-decreasing in the code, and a colour has as many light levels as the CIE table has codes (174 instead
+  of 34 on a 4x1 or 2x2), with the darkest at L* about 3.5 instead of 20;
+  the brightness curve is evaluated in exact integers; and the new
+  header-only `include/hub75_oe_weights.h` holds that arithmetic for the
+  driver and for `engine/pd_picture.h`, which refuses to build without
+  its `HUB75_PULSE_ARCADE_OE` marker. Refresh rate and bit-plane timing
+  choice are unchanged.
+
+`components/arcade/__init__.py` points ESPHome's `esphome/esp-hub75`
+dependency at this directory (an `add_idf_component(path=...)` at the final
+code-generation stage, after the `hub75` platform's own request for the
+registry version), so all three targets build with it. ESPHome logs
+"IDF component esphome/esp-hub75 version conflict 0.3.5 replaced by None"
+when it does; that line is expected.
+
+To update: replace the directory with the new upstream release, apply the
+changes listed in its README again, record the commit here, and run
+`make -C tests`, which checks the light weights and that the GDMA driver
+fills its OE bits from `hub75_oe_weights.h`.

@@ -18,18 +18,22 @@ OUT = out
 DEFS = -DCMAP256 -DDOOMGENERIC_RESX=320 -DDOOMGENERIC_RESY=200
 CORE_CFLAGS = -O2 -g -w -std=gnu99 $(DEFS) -I$(ENGINE_DIR) -I$(CORE_DIR) -include $(ENGINE_DIR)/pd_libc.h
 PORT_CFLAGS = -O2 -g -Wall -Wextra -Wno-unused-parameter -std=gnu99 $(DEFS) -I$(ENGINE_DIR) -I$(CORE_DIR)
-CXXFLAGS = -O2 -g -std=c++20 -Wall -Wextra -I$(ENGINE_DIR)
+HUB75_INC = ../third_party/esp-hub75/include
+CXXFLAGS = -O2 -g -std=c++20 -Wall -Wextra -I$(ENGINE_DIR) -I$(HUB75_INC)
 
 CORE_SRCS := $(shell cat $(ENGINE_DIR)/core_sources.txt)
 CORE_OBJS := $(addprefix $(BUILD)/core/,$(CORE_SRCS:.c=.o))
 
 all: $(BUILD)/doom_host
 
+# Menu patches pass through pd_port.c for the menu view.
+$(BUILD)/core/m_menu.o: CORE_CFLAGS += -DV_DrawPatchDirect=pd_menu_patch
+
 $(BUILD)/core/%.o: $(CORE_DIR)/%.c $(ENGINE_DIR)/pd_libc.h $(ENGINE_DIR)/doomgeneric.h
 	@mkdir -p $(dir $@)
 	$(CC) $(CORE_CFLAGS) -c $< -o $@
 
-$(BUILD)/pd_port.o: $(ENGINE_DIR)/pd_port.c $(ENGINE_DIR)/pd_port.h $(ENGINE_DIR)/pd_keys.h
+$(BUILD)/pd_port.o: $(ENGINE_DIR)/pd_port.c $(ENGINE_DIR)/pd_port.h $(ENGINE_DIR)/pd_keys.h $(ENGINE_DIR)/pd_menu.h
 	@mkdir -p $(BUILD)
 	$(CC) $(PORT_CFLAGS) -c $< -o $@
 
@@ -88,7 +92,7 @@ $(BUILD)/pad/pad_hooks.o: pad_hooks.c
 	@mkdir -p $(dir $@)
 	$(CC) $(CORE_CFLAGS) -c $< -o $@
 
-$(BUILD)/pad/pad_main.o: pad_main.cpp png.h $(ENGINE_DIR)/pd_pad.h $(ENGINE_DIR)/pd_picture.h ../components/arcade_pad/pad_blit.h ../components/arcade_pad/pad_overlay.h ../components/arcade_pad/xbox_report.h
+$(BUILD)/pad/pad_main.o: pad_main.cpp png.h $(ENGINE_DIR)/pd_menu.h $(ENGINE_DIR)/pd_pad.h $(ENGINE_DIR)/pd_picture.h $(HUB75_INC)/hub75_oe_weights.h ../components/arcade_pad/pad_blit.h ../components/arcade_pad/pad_overlay.h ../components/arcade_pad/xbox_report.h
 	@mkdir -p $(dir $@)
 	$(CXX) $(CXXFLAGS) $(PAD_INC) -c $< -o $@
 
@@ -116,6 +120,19 @@ run-picture: $(BUILD)/doom_pad_host
 	    test -f $(OUT)/picture/$$s/$$f || { echo "FAIL: missing $$s/$$f"; exit 1; }; done; \
 	  grep "^default" $(OUT)/picture/$$s/picture-run.txt; done
 	echo "PASS: picture set"
+
+# Each menu in the menu view per layout, plus sheets.
+# Each "menu view on" line must match host/expected/menu-<size>.txt.
+MENU_SIZES = 128x128 64x64 256x64 128x64 192x64
+MENU_DUMPS = 210 250 270 310 330 350 370 390 410 480 500 520 550 620 640 660 680 740 760 780 800 860 900 980
+run-menu: $(BUILD)/doom_pad_host
+	for s in $(MENU_SIZES); do rm -rf $(OUT)/menu/$$s && mkdir -p $(OUT)/menu/$$s && \
+	  ./$(BUILD)/doom_pad_host --wad $(WAD) --out $(OUT)/menu/$$s --prefix menu --script pad_menu_script.txt \
+	    --tics 1020 --size $$s $(addprefix --dump ,$(MENU_DUMPS)) --sheet $(OUT)/menu/sheet-$$s.png && \
+	  grep "menu view on" $(OUT)/menu/$$s/menu-run.txt > $(OUT)/menu/$$s/menu-view.txt && \
+	  diff -u expected/menu-$$s.txt $(OUT)/menu/$$s/menu-view.txt || { echo "FAIL: menu view $$s"; exit 1; }; \
+	done
+	echo "PASS: menu view"
 
 # A title press during a page change still starts E1M1.
 check-pad-start: $(BUILD)/doom_pad_host
@@ -146,4 +163,4 @@ check-pad-size: $(BUILD)/doom_pad_host
 clean:
 	rm -rf $(BUILD)
 
-.PHONY: all run run-autoplay run-sizes run-pad run-picture check-exits check-pad-start check-pad-yes check-pad-size clean
+.PHONY: all run run-autoplay run-sizes run-pad run-picture run-menu check-exits check-pad-start check-pad-yes check-pad-size clean

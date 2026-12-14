@@ -35,3 +35,6 @@ set_source_files_properties(${pd_core_srcs} "${PD_ENGINE}/pd_info.c" PROPERTIES
 # Keys and turning come through pd_pad.c first.
 set_source_files_properties("${PD_CORE}/i_input.c" PROPERTIES
   COMPILE_DEFINITIONS "DG_GetKey=pd_pad_get_key")
+# Menu patches pass through pd_port.c for the menu view.
+set_source_files_properties("${PD_CORE}/m_menu.c" PROPERTIES
+  COMPILE_DEFINITIONS "V_DrawPatchDirect=pd_menu_patch")

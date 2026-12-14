@@ -39,7 +39,11 @@
 #ifdef USE_ARCADE_DOOM
 #include "doom_picture.h"
 #include "key_query.h"
+#include "panels/scan_patterns.h"
 #include "pd_picture.h"
+#include "hub75_config.h"
+// The panel model assumes 8 bit planes.
+static_assert(HUB75_BIT_DEPTH == arcade::PANEL_BITS, "arcade needs hub75 bit_depth 8");
 #endif
 
 namespace arcade {
@@ -349,9 +353,23 @@ void ArcadeProbe::start_game_(uint32_t now) {
   const DoomView view{this->display_, this->frame_, this->width_, this->height_, this->frame_lock_};
   // The driver's bit-plane timing, for the picture's panel model.
   const Hub75Config &hc = this->display_->*get(ConfigTag());
-  const int dma_width = hc.panel_width * hc.layout_cols * hc.layout_rows;
-  this->game_cfg_.bcm_t = bcm_transition(dma_width, hc.panel_height / 2, static_cast<uint32_t>(hc.output_clock_speed),
+  const int dma_width = hub75::get_effective_dma_width(hc.scan_wiring, hc.panel_width, hc.layout_rows, hc.layout_cols);
+  const int rows = hub75::get_effective_num_rows(hc.scan_wiring, hc.panel_height);
+  this->game_cfg_.bcm_t = bcm_transition(dma_width, rows, static_cast<uint32_t>(hc.output_clock_speed),
                                          hc.min_refresh_rate);
+  // Driver's own choice, when it published one.
+  const hub75::OeDriverState ds = hub75::oe_driver_state();
+  if (ds.transition < 0)
+    ESP_LOGW(TAG, "Driver bit-plane timing unknown; computed t=%d", this->game_cfg_.bcm_t);
+  else if (ds.transition != this->game_cfg_.bcm_t || ds.bit_depth != PANEL_BITS)
+    ESP_LOGW(TAG, "Driver t=%d, %d bits; computed t=%d, %d bits: picture model off", ds.transition, ds.bit_depth,
+             this->game_cfg_.bcm_t, PANEL_BITS);
+  else
+    ESP_LOGI(TAG, "Bit-plane timing t=%d, %d bits (driver and computed agree)", ds.transition, ds.bit_depth);
+  this->game_cfg_.dma_width = dma_width;
+  this->game_cfg_.latch_blanking = hc.latch_blanking;
+  // Set once in render_ before the game starts.
+  this->game_cfg_.brightness = this->brightness_;
   // YAML choice for this layout, else the size's default.
   const int slot = layout_slot(this->layout_.cols, this->layout_.rows);
   this->game_cfg_.picture = slot >= 0 ? this->picture_by_layout_[slot] : -1;

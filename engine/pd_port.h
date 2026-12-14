@@ -15,6 +15,8 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "pd_menu.h"
+
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -68,6 +70,10 @@ void pd_get_status(pd_status_t *status);
 void pd_set_view_size(int blocks, int low_detail);
 /* Game task only: 1 for title, tally, finale or menu. */
 int pd_full_page(void);
+/* Game task only: last frame's menu boxes; returns kind. */
+int pd_menu_box(pd_menu_box_t *box);
+/* 1 if menu_t matches the mirrored layout. */
+int pd_menu_layout_ok(void);
 const char *pd_state_name(int state);
 
 #ifdef __cplusplus

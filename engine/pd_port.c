@@ -22,10 +22,12 @@
 #include "d_loop.h"
 #include "d_player.h"
 #include "doomstat.h"
+#include "i_swap.h"
 #include "i_video.h"
 #include "m_argv.h"
 #include "m_menu.h"
 #include "r_main.h"
+#include "v_video.h"
 #include "w_file.h"
 
 void D_DoomMain(void);
@@ -198,6 +200,108 @@ void pd_set_view_size(int blocks, int low_detail) {
   R_SetViewSize(screenblocks, detailLevel);
 }
 
+/* Menu state from m_menu.c; menu_s is its menu_t. */
+struct menu_s;
+extern struct menu_s *currentMenu;
+extern short itemOn;
+extern int messageToPrint;
+extern boolean messageNeedsInput;
+extern boolean inhelpscreens;
+extern void (*messageRoutine)(int response);
+void M_QuitResponse(int key);
+void M_EndGameResponse(int key);
+void M_VerifyNightmare(int key);
+
+/* Head of m_menu.c's menu_t, mirrored. */
+typedef struct {
+  short numitems;
+  struct menu_s *prevMenu;
+  void *menuitems;
+  void (*routine)(void);
+  short x;
+  short y;
+  short lastOn;
+} pd_menu_head_t;
+extern struct menu_s MainDef, OptionsDef;
+
+/* Checked once against MainDef's known values. */
+static int s_layout = -1;
+
+int pd_menu_layout_ok(void) {
+  if (s_layout < 0) {
+    const pd_menu_head_t *main_def = (const pd_menu_head_t *) (const void *) &MainDef;
+    const pd_menu_head_t *opt_def = (const pd_menu_head_t *) (const void *) &OptionsDef;
+    s_layout = main_def->x == 97 && main_def->y == 64 && main_def->prevMenu == NULL &&
+               main_def->numitems >= 1 && main_def->numitems <= 32 && opt_def->prevMenu == &MainDef &&
+               opt_def->x == 60 && opt_def->y == 37;
+  }
+  return s_layout;
+}
+
+static int menu_origin(void) {
+  if (currentMenu == NULL || !pd_menu_layout_ok())
+    return PD_MENU_NO_ORIGIN;
+  return ((const pd_menu_head_t *) (const void *) currentMenu)->y;
+}
+
+static pd_menu_collect_t s_collect;
+static int s_collect_ready;
+static pd_menu_box_t s_menu;
+
+/* m_menu.c is built with V_DrawPatchDirect renamed to this. */
+void pd_menu_patch(int x, int y, patch_t *patch) {
+  pd_rect_t r;
+  r.x0 = x - SHORT(patch->leftoffset);
+  r.y0 = y - SHORT(patch->topoffset);
+  r.x1 = r.x0 + SHORT(patch->width);
+  r.y1 = r.y0 + SHORT(patch->height);
+  r.x0 = r.x0 < 0 ? 0 : r.x0;
+  r.y0 = r.y0 < 0 ? 0 : r.y0;
+  r.x1 = r.x1 > SCREENWIDTH ? SCREENWIDTH : r.x1;
+  r.y1 = r.y1 > SCREENHEIGHT ? SCREENHEIGHT : r.y1;
+  if (!s_collect_ready) {
+    pd_menu_reset(&s_collect);
+    s_collect_ready = 1;
+  }
+  pd_menu_add(&s_collect, &r, y, menu_origin());
+  V_DrawPatchDirect(x, y, patch);
+}
+
+static int menu_ask(void) {
+  if (!messageNeedsInput)
+    return PD_ASK_ANY_KEY;
+  if (messageRoutine == M_QuitResponse)
+    return PD_ASK_QUIT;
+  if (messageRoutine == M_EndGameResponse)
+    return PD_ASK_END_GAME;
+  if (messageRoutine == M_VerifyNightmare)
+    return PD_ASK_NIGHTMARE;
+  return PD_ASK_YES_NO;
+}
+
+/* Turns this frame's patches into the menu's boxes. */
+static void menu_finish(void) {
+  pd_menu_box_t m;
+  memset(&m, 0, sizeof(m));
+  if (s_collect_ready && s_collect.patches > 0 && menuactive) {
+    if (messageToPrint) {
+      pd_menu_block(&s_collect, PD_MENU_MESSAGE, menu_ask(), &m);
+    } else if (inhelpscreens || currentMenu == NULL) {
+      pd_menu_block(&s_collect, PD_MENU_PAGE, PD_ASK_NONE, &m);
+    } else {
+      const int rows = pd_menu_layout_ok() ? ((const pd_menu_head_t *) (const void *) currentMenu)->numitems : 0;
+      pd_menu_list(&s_collect, menu_origin(), rows, itemOn, &m);
+    }
+  }
+  s_menu = m;
+  s_collect_ready = 0;
+}
+
+int pd_menu_box(pd_menu_box_t *box) {
+  *box = s_menu;
+  return s_menu.kind;
+}
+
 void DG_DrawFrame(void) {
   static int have_palette;
   if (palette_changed || !have_palette) {
@@ -209,6 +313,7 @@ void DG_DrawFrame(void) {
     palette_changed = false;
     have_palette = 1;
   }
+  menu_finish();
   s_frames++;
   if (s_plat.frame != NULL)
     s_plat.frame((const uint8_t *) DG_ScreenBuffer, s_palette);

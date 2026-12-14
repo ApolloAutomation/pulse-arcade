@@ -14,6 +14,8 @@
 #include <cstdint>
 #include <cstring>
 
+#include "pd_menu.h"
+
 namespace arcade {
 
 // Link states shown by the prompts.
@@ -60,7 +62,8 @@ constexpr PadGlyph PAD_FONT[] = {
     {'W', {0x11, 0x11, 0x11, 0x15, 0x15, 0x15, 0x0A}}, {'X', {0x11, 0x11, 0x0A, 0x04, 0x0A, 0x11, 0x11}},
     {'Y', {0x11, 0x11, 0x11, 0x0A, 0x04, 0x04, 0x04}}, {'Z', {0x1F, 0x01, 0x02, 0x04, 0x08, 0x10, 0x1F}},
     {'.', {0x00, 0x00, 0x00, 0x00, 0x00, 0x0C, 0x0C}}, {'-', {0x00, 0x00, 0x00, 0x1F, 0x00, 0x00, 0x00}},
-    {'+', {0x00, 0x04, 0x04, 0x1F, 0x04, 0x04, 0x00}},
+    {'+', {0x00, 0x04, 0x04, 0x1F, 0x04, 0x04, 0x00}}, {'?', {0x0E, 0x11, 0x01, 0x02, 0x04, 0x00, 0x04}},
+    {'=', {0x00, 0x00, 0x1F, 0x00, 0x1F, 0x00, 0x00}},
 };
 
 inline const PadGlyph *pad_glyph(char c) {
@@ -119,6 +122,42 @@ inline Prompt choose_prompt(PadLink link, bool ever_connected, uint32_t ms_since
       p.second = banner;
   }
   return p;
+}
+
+// Plain line for the game's question boxes.
+inline Prompt ask_prompt(int ask, const Prompt &base) {
+  Prompt p;
+  p.hold = base.hold;
+  switch (ask) {
+    case PD_ASK_QUIT:
+      p.top = "QUIT GAME?";
+      break;
+    case PD_ASK_END_GAME:
+      p.top = "END GAME?";
+      break;
+    case PD_ASK_NIGHTMARE:
+      p.top = "NIGHTMARE?";
+      break;
+    case PD_ASK_YES_NO:
+      p.top = "ARE YOU SURE?";
+      break;
+    case PD_ASK_ANY_KEY:
+      p.top = "PRESS A";
+      return p;
+    default:
+      return base;
+  }
+  p.second = "Y=YES B=NO";
+  return p;
+}
+
+// Question only while connected and no banner is due.
+inline Prompt game_prompt(int ask, PadLink link, bool ever_connected, uint32_t ms_since_connect, int hold,
+                          const char *banner = nullptr) {
+  const Prompt base = choose_prompt(link, ever_connected, ms_since_connect, hold, banner);
+  if (link != PadLink::CONNECTED || banner != nullptr)
+    return base;
+  return ask_prompt(ask, base);
 }
 
 class PadCanvas {
