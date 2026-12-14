@@ -30,7 +30,10 @@ struct DoomConfig {
   int zone_mb{4};
   int picture{-1};  // preset index, -1 default
   int view{-1};     // View, -1 default
-  int bcm_t{0};     // panel planes shown once, minus one
+  int bcm_t{0};     // driver's lsbMsbTransitionBit
+  int dma_width{0};
+  int latch_blanking{1};
+  uint8_t brightness{0};
 };
 
 // Shared with the probe: frame buffer and its lock.

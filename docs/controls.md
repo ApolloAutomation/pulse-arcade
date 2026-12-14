@@ -87,6 +87,14 @@ run. After a restart, pair again.
 - Holding View or Share shows **HOLD TO QUIT** and a bar at the bottom of
   the panel; let go before the bar is full to keep playing. Share counts
   because on some Xbox One controllers the View position reports as Share.
+- While the menu is open the panel shows it enlarged with black around
+  it. On 64-row panels long lists show a few whole rows around the
+  selection and move as it moves. Each question also shows in plain words
+  at the top (**QUIT GAME?** **Y=YES B=NO**) while the controller is
+  connected; **CONTROLLER LOST**, pairing and a picture or view name show
+  instead while they are due. `docs/game.md`, "Menus on each panel
+  layout", says how large and how many rows on each layout. The view you
+  play in is kept for when the menu closes.
 - Yes/No questions in the menu: Y answers yes, B answers no. Answering yes
   to quitting ends the run and restarts into Pulse. Saving a game ends the
   run, as in the game build.

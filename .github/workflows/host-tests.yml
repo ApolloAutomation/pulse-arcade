@@ -30,18 +30,11 @@ jobs:
           ref: v2026.12.1
           path: pulse
           persist-credentials: false
-      - uses: actions/checkout@v4
-        with:
-          repository: esphome-libs/esp-hub75
-          ref: a3347e9284297862b168d8b0c72cceea67a4021d
-          path: hub75
-          persist-credentials: false
       - name: Unit tests
         run: >
           make -C arcade/tests CXX=${{ matrix.cxx }}
           PULSE_DIR=$GITHUB_WORKSPACE/pulse
-          HUB75_DIR=$GITHUB_WORKSPACE/hub75/components/hub75
       - name: Engine host runs
         run: >
           make -C arcade/host CC=${{ matrix.cc }} CXX=${{ matrix.cxx }}
-          all build/doom_pad_host check-exits check-pad-start check-pad-yes check-pad-size
+          all build/doom_pad_host check-exits check-pad-start check-pad-yes check-pad-size run-menu

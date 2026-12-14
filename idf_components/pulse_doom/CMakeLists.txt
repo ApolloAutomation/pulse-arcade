@@ -31,3 +31,6 @@ target_compile_definitions(${COMPONENT_LIB} PRIVATE
 # Vendored core: libc redirects, no warning noise.
 set_source_files_properties(${pd_core_srcs} PROPERTIES
   COMPILE_OPTIONS "-w;-include;${PD_ENGINE}/pd_libc.h")
+# Menu patches pass through pd_port.c for the menu view.
+set_source_files_properties("${PD_CORE}/m_menu.c" PROPERTIES
+  COMPILE_DEFINITIONS "V_DrawPatchDirect=pd_menu_patch")

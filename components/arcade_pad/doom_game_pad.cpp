@@ -96,9 +96,11 @@ static void plat_frame(const uint8_t *pixels, const uint8_t *palette) {
   PadStatus st;
   pad_status(&st);
   const uint32_t now = now_ms();
+  pd_menu_box_t menu;
+  const int ask = pd_menu_box(&menu) == PD_MENU_MESSAGE ? menu.ask : PD_ASK_NONE;
   draw_prompt(s_view.frame, s_view.width, s_view.height,
-              choose_prompt(st.link, st.ever_connected, now - st.connected_at_ms, pad_hold_progress(),
-                            picture_banner(now)));
+              game_prompt(ask, st.link, st.ever_connected, now - st.connected_at_ms, pad_hold_progress(),
+                          picture_banner(now)));
   auto emit = [](int x, int y, int w) { draw_run(x, y, w); };
   const uint32_t px = static_cast<uint32_t>(s_writer.write(s_view.frame, s_prev, s_view.width, s_view.height, emit));
   xSemaphoreGive(s_view.lock);
@@ -172,7 +174,8 @@ bool doom_start(const DoomView &view, const DoomConfig &cfg) {
   s_prev = static_cast<uint8_t *>(heap_caps_calloc(1, (size_t) view.width * view.height * 3, MALLOC_CAP_SPIRAM));
   s_stack = static_cast<StackType_t *>(heap_caps_malloc(DOOM_STACK_BYTES, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
   if (s_prev == nullptr || s_stack == nullptr || view.lock == nullptr || view.frame == nullptr ||
-      !picture_setup(PictureSetup{view.width, view.height, cfg.bcm_t, cfg.picture, cfg.view})) {
+      !picture_setup(PictureSetup{view.width, view.height, cfg.bcm_t, cfg.dma_width, cfg.latch_blanking,
+                                  cfg.brightness, cfg.picture, cfg.view})) {
     ESP_LOGE(TAG, "Game set-up failed");
     return false;
   }

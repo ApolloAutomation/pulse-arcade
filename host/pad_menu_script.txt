@@ -1,0 +1,64 @@
+# Each menu in the menu view, then the quit question.
+0 link=connected
+50 A # start a game
+60
+200 MENU # main at new game
+210
+240 DOWN # main at options
+250
+260 A # options at end game
+270
+300 DOWN # options at messages
+310
+320 DOWN # options at detail
+330
+340 DOWN # options at screen size
+350
+360 DOWN # options at mouse
+370
+380 DOWN # options at sound volume
+390
+400 A # sound at sfx
+410
+440 B # close
+450
+470 MENU # main at options
+480
+490 UP # main at new game
+500
+510 A # episode
+520
+540 A # skill at hurt me plenty
+550
+580 B # close
+590
+610 MENU # main at new game
+620
+630 DOWN # main at options
+640
+650 DOWN # main at load game
+660
+670 A # load at slot one
+680
+700 B # close
+710
+730 MENU # main at load game
+740
+750 DOWN # main at save game
+760
+770 DOWN # main at read this
+780
+790 A # help page
+800
+820 B # close
+830
+850 MENU # main at read this
+860
+870 DOWN # main at quit game
+880
+890 A # quit question
+900
+930 B # no: the menu closes
+940
+970 MENU # main at quit game
+980

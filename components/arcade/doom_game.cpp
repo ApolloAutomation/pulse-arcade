@@ -137,7 +137,8 @@ bool doom_start(const DoomView &view, const DoomConfig &cfg) {
   s_cfg = cfg;
   s_stack = static_cast<StackType_t *>(heap_caps_malloc(DOOM_STACK_BYTES, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
   if (s_stack == nullptr || view.lock == nullptr || view.frame == nullptr ||
-      !picture_setup(PictureSetup{view.width, view.height, cfg.bcm_t, cfg.picture, cfg.view})) {
+      !picture_setup(PictureSetup{view.width, view.height, cfg.bcm_t, cfg.dma_width, cfg.latch_blanking,
+                                  cfg.brightness, cfg.picture, cfg.view})) {
     ESP_LOGE(TAG, "Game set-up failed");
     return false;
   }

@@ -101,7 +101,7 @@ In `/arcade/state`, expect:
 
 | Field | Expected |
 |---|---|
-| `fw`, `version` | `pulse-arcade-probe`, `0.2.0`; `app_version` is the image's own app version, `pulse-arcade-probe 0.2.0` |
+| `fw`, `version` | `pulse-arcade-probe`, `0.2.1`; `app_version` is the image's own app version, `pulse-arcade-probe 0.2.1` |
 | `slot_running` / `slot_next` | two different slots (`app0`, `app1`) |
 | `switch_back` | `ok` (the next boot is Pulse's slot) |
 | `ota_state_running` | `pending_verify` (the probe never confirms itself) |

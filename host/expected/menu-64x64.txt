@@ -1,0 +1,12 @@
+tic 200 menu view on: kind 1 ask 0 all 65,18-240,159 items 65,60-195,159 focus 60-79 rows 6 on 0; source 62.0,57.0 136.0x105.0 at 0.47x, view 0,7 64x49
+tic 260 menu view on: kind 1 ask 0 all 28,15-242,164 items 28,33-242,164 focus 33-52 rows 8 on 0; source 25.0,12.0 220.0x155.0 at 0.28x, view 1,10 62x44
+tic 400 menu view on: kind 1 ask 0 all 48,38-222,127 items 48,60-222,127 focus 60-79 rows 4 on 0; source 45.0,35.0 180.0x95.0 at 0.34x, view 1,15 62x33
+tic 470 menu view on: kind 1 ask 0 all 65,18-240,159 items 65,60-195,159 focus 76-95 rows 6 on 1; source 62.0,57.0 136.0x105.0 at 0.47x, view 0,7 64x49
+tic 510 menu view on: kind 1 ask 0 all 16,38-223,126 items 16,59-223,126 focus 59-78 rows 4 on 0; source 13.0,35.0 213.0x94.0 at 0.30x, view 0,18 63x28
+tic 540 menu view on: kind 1 ask 0 all 16,14-244,142 items 16,59-244,142 focus 91-110 rows 5 on 2; source 13.0,11.0 234.0x134.0 at 0.27x, view 1,14 62x36
+tic 610 menu view on: kind 1 ask 0 all 65,18-240,159 items 65,60-195,159 focus 60-79 rows 6 on 0; source 62.0,57.0 136.0x105.0 at 0.47x, view 0,7 64x49
+tic 670 menu view on: kind 1 ask 0 all 48,28-277,149 items 48,50-277,149 focus 50-69 rows 6 on 0; source 45.0,25.0 235.0x127.0 at 0.27x, view 1,15 62x34
+tic 730 menu view on: kind 1 ask 0 all 65,18-240,159 items 65,60-195,159 focus 92-111 rows 6 on 2; source 62.0,57.0 136.0x105.0 at 0.47x, view 0,7 64x49
+tic 850 menu view on: kind 1 ask 0 all 65,18-240,159 items 65,60-195,159 focus 124-143 rows 6 on 4; source 62.0,57.0 136.0x105.0 at 0.47x, view 0,7 64x49
+tic 890 menu view on: kind 3 ask 1 all 54,86-267,114 items 54,86-267,114 focus 86-114 rows 0 on 0; source 51.0,83.0 219.0x34.0 at 0.28x, view 1,27 62x10
+tic 970 menu view on: kind 1 ask 0 all 65,18-240,159 items 65,60-195,159 focus 140-159 rows 6 on 5; source 62.0,57.0 136.0x105.0 at 0.47x, view 0,7 64x49

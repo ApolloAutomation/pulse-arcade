@@ -8,7 +8,7 @@
 // any later version. See the LICENSE file at the top of this project.
 //
 // Picture path for LED panels. Host-testable, C++ only.
-// Panel model follows esp-hub75 (MIT); see README.
+// Panel model uses esp-hub75's OE weights (MIT); see README.
 #pragma once
 
 #include <cmath>
@@ -18,6 +18,11 @@
 #include <cstdlib>
 #include <cstring>
 
+#include "hub75_oe_weights.h"
+#ifndef HUB75_PULSE_ARCADE_OE
+#error "Needs the patched esp-hub75 in third_party/esp-hub75"
+#endif
+#include "pd_menu.h"
 #include "pd_scale.h"
 
 namespace arcade {
@@ -157,46 +162,65 @@ inline int bcm_transition(int dma_width, int rows, uint32_t clock_hz, int min_hz
   }
 }
 
-inline int bcm_weight(int code, int t, int bits = 8) {
-  int w = 0;
-  for (int b = 0; b < bits; b++)
-    if (code & (1 << b))
-      w += b <= t ? 1 : 1 << (b - t - 1);
-  return w;
+// Driver timing and brightness the model is built for.
+constexpr int PANEL_BITS = 8;
+struct PanelDrive {
+  int dma_width{256};
+  int latch_blanking{1};
+  int t{2};
+  uint8_t brightness{64};
+};
+
+inline PanelDrive panel_drive(int dma_width, int rows, uint32_t clock_hz, int min_hz, int latch_blanking,
+                              uint8_t brightness) {
+  return PanelDrive{dma_width, latch_blanking, bcm_transition(dma_width, rows, clock_hz, min_hz, PANEL_BITS),
+                    brightness};
 }
 
-// Driver's 8-bit CIE 1931 table, then its monotonic fix.
-inline void panel_codes(int t, uint16_t *lut) {
+// Light per data bit plane, as the driver lights it.
+inline void panel_plane_light(const PanelDrive &d, uint32_t *w) {
+  const hub75::OeTiming tm{d.dma_width, d.latch_blanking, PANEL_BITS, d.t};
+  hub75::oe_light_weights(tm, d.brightness, w);
+}
+
+inline uint32_t plane_sum(int value, const uint32_t *w) {
+  uint32_t s = 0;
+  for (int b = 0; b < PANEL_BITS; b++)
+    if (value & (1 << b))
+      s += w[b];
+  return s;
+}
+
+// Driver's 8-bit CIE 1931 table.
+inline void panel_codes(uint16_t *lut) {
   for (int i = 0; i < 256; i++) {
     const double l = i / 255.0 * 100.0;
     const double y = l <= 8.0 ? l / 902.3 : std::pow((l + 16.0) / 116.0, 3);
     int v = static_cast<int>(y * 255 + 0.5);
     lut[i] = static_cast<uint16_t>(v < 0 ? 0 : (v > 255 ? 255 : v));
   }
-  if (t <= 0)
-    return;
-  int prev = 0;
-  for (int i = 0; i < 256; i++) {
-    int best = lut[i];
-    while (best <= 255) {
-      const int w = bcm_weight(best, t);
-      if (w >= prev) {
-        prev = w;
-        break;
-      }
-      best++;
-    }
-    lut[i] = static_cast<uint16_t>(best > 255 ? 255 : best);
-  }
 }
 
 // Emitted light per code, relative to full white.
-inline void panel_emission(int t, double *e) {
+inline void panel_emission(const PanelDrive &d, double *e) {
   uint16_t lut[256];
-  panel_codes(t, lut);
-  const double full = bcm_weight(255, t);
+  uint32_t w[PANEL_BITS];
+  panel_codes(lut);
+  panel_plane_light(d, w);
+  const double full = plane_sum(255, w);
   for (int i = 0; i < 256; i++)
-    e[i] = bcm_weight(lut[i], t) / full;
+    e[i] = full > 0 ? plane_sum(lut[i], w) / full : 0.0;
+}
+
+// Distinct light levels the codes reach, black included.
+inline int panel_level_count(const PanelDrive &d) {
+  double e[256];
+  panel_emission(d, e);
+  int n = 0;
+  for (int i = 0; i < 256; i++)
+    if (i == 0 || e[i] > e[i - 1])
+      n++;
+  return n;
 }
 
 inline double srgb_decode(double v) { return v <= 0.04045 ? v / 12.92 : std::pow((v + 0.055) / 1.055, 2.4); }
@@ -294,8 +318,8 @@ struct PanelModel {
   uint8_t dith[4][256];
 };
 
-inline void build_panel_model(int t, PanelModel *m) {
-  panel_emission(t, m->e);
+inline void build_panel_model(const PanelDrive &d, PanelModel *m) {
+  panel_emission(d, m->e);
   // One code per distinct level, the lowest.
   int n = 0;
   for (int i = 0; i < 256; i++)
@@ -334,9 +358,9 @@ inline void led_from_model(const PictureParams &p, const PanelModel &m, uint8_t 
 }
 
 // Host and test form; not for small stacks.
-inline void build_led(const PictureParams &p, int t, uint8_t (*out)[256]) {
+inline void build_led(const PictureParams &p, const PanelDrive &d, uint8_t (*out)[256]) {
   static PanelModel m;
-  build_panel_model(t, &m);
+  build_panel_model(d, &m);
   led_from_model(p, m, out);
 }
 
@@ -463,6 +487,147 @@ inline bool page_geometry(int out_w, int out_h, ViewGeom *g) {
 
 // Views that crop or stretch pages show them whole.
 inline bool view_fits_pages(View v) { return v == View::CROP || v == View::TALL; }
+
+// Menu view: the menu's own box, as large as fits.
+
+// Scales in 1/64; source pixels stay square.
+constexpr int MENU_ONE = 64;
+constexpr int MENU_MAX_SCALE = 2 * MENU_ONE;
+// Below this the big menu font blurs.
+constexpr int MENU_READ_SCALE = 48;
+constexpr int MENU_MARGIN = 3;
+// Rows kept in view when the list scrolls.
+constexpr int MENU_SCROLL_ROWS = 3;
+constexpr int MENU_LINE = PD_MENU_LINE;
+// Title kept if it costs at most 15%.
+constexpr int MENU_KEEP_ALL_PCT = 85;
+
+inline pd_rect_t menu_pad(const pd_rect_t &r) {
+  pd_rect_t p{r.x0 - MENU_MARGIN, r.y0 - MENU_MARGIN, r.x1 + MENU_MARGIN, r.y1 + MENU_MARGIN};
+  p.x0 = p.x0 < 0 ? 0 : p.x0;
+  p.y0 = p.y0 < 0 ? 0 : p.y0;
+  p.x1 = p.x1 > PD_SRC_W ? PD_SRC_W : p.x1;
+  p.y1 = p.y1 > PD_SRC_H ? PD_SRC_H : p.y1;
+  return p;
+}
+
+// Largest scale for the box; whole numbers above 1x.
+inline int menu_scale(int w, int h, int out_w, int out_h) {
+  if (w <= 0 || h <= 0)
+    return 0;
+  int s = out_w * MENU_ONE / w;
+  const int sy = out_h * MENU_ONE / h;
+  s = sy < s ? sy : s;
+  s = s > MENU_MAX_SCALE ? MENU_MAX_SCALE : s;
+  if (s >= MENU_ONE)
+    s = s / MENU_ONE * MENU_ONE;
+  return s < 1 ? 1 : s;
+}
+
+// Source pixels that fit out panel pixels.
+inline int menu_window(int out, int s) { return s > 0 ? out * MENU_ONE / s : 0; }
+
+// Source span [a, b) alone, centred; black elsewhere.
+inline void menu_axis(int a, int b, int out, int s, int *src, int *len, int *view, int *view_len) {
+  *src = a * PD_FP;
+  *len = (b - a) * PD_FP;
+  int v = ((b - a) * s + MENU_ONE / 2) / MENU_ONE;
+  v = v > out ? out : (v < 1 ? 1 : v);
+  *view_len = v;
+  *view = (out - v) / 2;
+}
+
+// Cut between rows k-1 and k, in their gap.
+inline int menu_cut(const pd_menu_box_t &m, int k) {
+  const int gap = MENU_LINE - m.row_h;
+  return m.row_y0 + k * MENU_LINE - (gap > 0 ? gap / 2 : 0);
+}
+
+// Whole rows around the selection that fit win; row count.
+inline int menu_rows(const pd_menu_box_t &m, int top, int bottom, int win, int *y0, int *y1) {
+  for (int n = m.rows; n >= 1; n--) {
+    int j = m.on - (n - 1) / 2;
+    j = j > m.rows - n ? m.rows - n : j;
+    j = j < 0 ? 0 : j;
+    // The selection never on a cut edge.
+    if ((m.on == j && j > 0) || (m.on == j + n - 1 && j + n < m.rows))
+      continue;
+    const int t = j == 0 ? top : menu_cut(m, j);
+    const int b = j + n == m.rows ? bottom : menu_cut(m, j + n);
+    if (b - t <= win) {
+      *y0 = t;
+      *y1 = b;
+      return n;
+    }
+  }
+  // Nothing fits: the selected row alone.
+  *y0 = m.on == 0 ? top : menu_cut(m, m.on);
+  *y1 = m.on + 1 == m.rows ? bottom : menu_cut(m, m.on + 1);
+  if (*y1 - *y0 > win) {
+    *y0 = (*y0 + *y1 - win) / 2;
+    *y1 = *y0 + win;
+  }
+  return 0;
+}
+
+// Source rectangle for the menu; false keeps the normal view.
+inline bool menu_geometry(const pd_menu_box_t &m, int out_w, int out_h, ViewGeom *g, int *scale = nullptr) {
+  if ((m.kind != PD_MENU_LIST && m.kind != PD_MENU_MESSAGE) || out_w <= 0 || out_h <= 0 || out_w > PD_MAX_OUT ||
+      out_h > PD_MAX_OUT)
+    return false;
+  const pd_rect_t all = menu_pad(m.all);
+  pd_rect_t items = menu_pad(m.items);
+  // Items box never takes in the title's edge.
+  items.y0 = items.y0 < m.title_y1 ? m.title_y1 : items.y0;
+  const int s_all = menu_scale(all.x1 - all.x0, all.y1 - all.y0, out_w, out_h);
+  if (s_all == 0)
+    return false;
+  pd_rect_t box = all;
+  int s = s_all;
+  const bool rows = m.kind == PD_MENU_LIST && m.rows > 0 && m.row_h > 0 && items.y1 > items.y0;
+  if (rows) {
+    const int iw = items.x1 - items.x0, ih = items.y1 - items.y0;
+    const int s_items = menu_scale(iw, ih, out_w, out_h);
+    if (s_items >= MENU_READ_SCALE) {
+      if (s_all * 100 < s_items * MENU_KEEP_ALL_PCT) {
+        box = items;
+        s = s_items;
+      }
+    } else {
+      // Too small whole: fit the width, scroll whole rows.
+      const int tall = MENU_SCROLL_ROWS * MENU_LINE + 2 * MENU_MARGIN;
+      const int si = menu_scale(iw, tall, out_w, out_h);
+      const int sa = menu_scale(all.x1 - all.x0, tall, out_w, out_h);
+      const bool title = m.title_y1 > 0 && sa * 100 >= si * MENU_KEEP_ALL_PCT;
+      box = title ? all : items;
+      s = title ? sa : si;
+      const int whole = menu_scale(box.x1 - box.x0, box.y1 - box.y0, out_w, out_h);
+      s = s < whole ? whole : s;
+      const int win = menu_window(out_h, s);
+      const int n = menu_rows(m, items.y0, items.y1, win, &box.y0, &box.y1);
+      int t0 = 0, t1 = 0;
+      // Title on top when it costs at most 15%.
+      if (title && menu_rows(m, all.y0, items.y1, win, &t0, &t1) * 100 >= n * MENU_KEEP_ALL_PCT && t0 < items.y0) {
+        box.y0 = t0;
+        box.y1 = t1;
+      } else {
+        box.x0 = items.x0;
+        box.x1 = items.x1;
+      }
+    }
+  }
+  *g = ViewGeom{0, 0, 0, 0, 0, 0, out_w, out_h, 10};
+  menu_axis(box.x0, box.x1, out_w, s, &g->src_x, &g->src_w, &g->view_x, &g->view_w);
+  menu_axis(box.y0, box.y1, out_h, s, &g->src_y, &g->src_h, &g->view_y, &g->view_h);
+  if (scale != nullptr)
+    *scale = s;
+  return true;
+}
+
+inline bool same_geom(const ViewGeom &a, const ViewGeom &b) {
+  return a.src_x == b.src_x && a.src_y == b.src_y && a.src_w == b.src_w && a.src_h == b.src_h &&
+         a.view_x == b.view_x && a.view_y == b.view_y && a.view_w == b.view_w && a.view_h == b.view_h;
+}
 
 // Narrower footprint than area: about half a step.
 inline int spans_sharp(pd_span_t *spans, int n, int start, int len, int limit_px) {
@@ -684,16 +849,17 @@ inline void finish_view(uint8_t *f, int w, const pd_scaler_t &g, int amount, con
 
 class Picture {
  public:
-  // bcm_t from bcm_transition for this panel.
-  bool init(int out_w, int out_h, int bcm_t) {
+  // Drive from panel_drive for this panel and brightness.
+  bool init(int out_w, int out_h, const PanelDrive &drive) {
     out_w_ = out_w;
     out_h_ = out_h;
-    bcm_t_ = bcm_t;
+    drive_ = drive;
+    levels_ = panel_level_count(drive);
     for (int v = 0; v <= VMAX; v++)
       enc_[v] = static_cast<uint8_t>(srgb_encode(v / static_cast<double>(VMAX)) * 255.0 + 0.5);
     for (int c = 0; c < 256; c++)
       lin_[c] = static_cast<float>(srgb_decode(c / 255.0));
-    build_panel_model(bcm_t, &model_);
+    build_panel_model(drive, &model_);
     const int preset = default_preset(out_w, out_h);
     return set(PRESETS[preset].p, default_view(out_w, out_h), preset);
   }
@@ -733,11 +899,45 @@ class Picture {
   View view() const { return view_; }
   int preset() const { return preset_; }
   int blocks() const { return blocks_; }
-  int bcm_t() const { return bcm_t_; }
+  // New brightness or timing: model and tables again.
+  bool set_drive(const PanelDrive &drive) {
+    drive_ = drive;
+    levels_ = panel_level_count(drive);
+    build_panel_model(drive, &model_);
+    return set(p_, view_, preset_);
+  }
+  const PanelDrive &drive() const { return drive_; }
+  int levels() const { return levels_; }
   const pd_scaler_t &geometry() const { return active_().geometry(); }
   // Pages; CROP and TALL show them whole.
   void set_page(bool page) { page_on_ = page && view_fits_pages(view_); }
   bool page() const { return page_on_; }
+
+  // Menu view over any view; true when the geometry changed.
+  bool set_menu(const pd_menu_box_t *m) {
+    ViewGeom g{};
+    int s = 0;
+    const bool was = menu_on_;
+    if (m == nullptr || !menu_geometry(*m, out_w_, out_h_, &g, &s)) {
+      menu_on_ = false;
+      return was;
+    }
+    if (was && same_geom(g, menu_geom_))
+      return false;
+    // Whole scales: area is exact nearest; else the narrow filter.
+    const Resample r = s % MENU_ONE == 0 ? Resample::AREA : Resample::SHARP;
+    if (!menu_.init(g, out_w_, out_h_, r)) {
+      menu_on_ = false;
+      return was;
+    }
+    menu_geom_ = g;
+    menu_scale_ = s;
+    menu_on_ = true;
+    return true;
+  }
+  bool menu() const { return menu_on_; }
+  // Menu scale in 1/64 while the menu view is on.
+  int menu_scale_x64() const { return menu_on_ ? menu_scale_ : 0; }
 
   // Panel code to sRGB of the light emitted.
   void emitted_srgb(uint8_t *enc) const {
@@ -773,10 +973,11 @@ class Picture {
   }
 
  private:
-  PictureScaler &active_() { return page_on_ ? page_ : scaler_; }
-  const PictureScaler &active_() const { return page_on_ ? page_ : scaler_; }
+  PictureScaler &active_() { return menu_on_ ? menu_ : (page_on_ ? page_ : scaler_); }
+  const PictureScaler &active_() const { return menu_on_ ? menu_ : (page_on_ ? page_ : scaler_); }
 
-  int out_w_{0}, out_h_{0}, bcm_t_{0};
+  int out_w_{0}, out_h_{0}, levels_{0};
+  PanelDrive drive_{};
   PictureParams p_{};
   View view_{View::LETTERBOX};
   int preset_{0};
@@ -786,6 +987,10 @@ class Picture {
   PictureScaler scaler_{};
   PictureScaler page_{};
   bool page_on_{false};
+  PictureScaler menu_{};
+  ViewGeom menu_geom_{};
+  int menu_scale_{0};
+  bool menu_on_{false};
   uint16_t curve_[256]{};
   float tone_y_[TONE_STEPS + 1]{};
   float lin_[256]{};
@@ -933,14 +1138,16 @@ inline void apply_request(const PictureRequest &r, PictureParams *p, View *v, in
 }
 
 inline int picture_params_json(char *buf, size_t cap, const PictureParams &p, View v, int preset, int detail,
-                               int bcm_t, uint32_t render_us) {
+                               const PanelDrive &d, int levels, uint32_t render_us) {
   return snprintf(buf, cap,
                   "{\"preset\":\"%s\",\"view\":\"%s\",\"gamma\":%u,\"black\":%u,\"contrast\":%u,\"sat\":%u,"
                   "\"sharp\":%u,\"rolloff\":%u,\"linear\":%d,\"led\":%d,\"dither\":%d,\"resample\":\"%s\","
-                  "\"detail\":%d,\"panel_low_planes\":%d,\"render_us\":%u}",
+                  "\"detail\":%d,\"panel_low_planes\":%d,\"panel_levels\":%d,\"panel_brightness\":%u,"
+                  "\"render_us\":%u}",
                   preset >= 0 ? PRESETS[preset].name : "CUSTOM", view_name(v), p.gamma, p.black, p.contrast, p.sat,
                   p.sharp, p.rolloff, p.linear ? 1 : 0, p.led ? 1 : 0, p.dither ? 1 : 0,
-                  p.resample == Resample::SHARP ? "sharp" : "area", detail, bcm_t + 1,
+                  p.resample == Resample::SHARP ? "sharp" : "area", detail, d.t + 1, levels,
+                  static_cast<unsigned>(d.brightness),
                   static_cast<unsigned>(render_us));
 }
 
